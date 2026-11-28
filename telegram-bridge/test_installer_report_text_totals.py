@@ -1,4 +1,4 @@
-"""28.11: «Общий итог:331.300» was read as a work — the installer's report total came out almost ×2."""
+"""28.11: «Общий итог:N» was read as a work — the installer's report total came out almost ×2."""
 import unittest
 
 import installer_report_text as t
@@ -7,15 +7,15 @@ import installer_report_text as t
 class GrandTotalIsNotAWork(unittest.TestCase):
     def test_grand_total_and_wrapped_lines(self):
         rows = t.parse_rows('''Сделка №905
-Монтаж теплого пола по таблице-31.000
-Итого:31.000
-Отверстия и штробы под зелёные
-стены-10.000
-Итого:10.000
-Общий итог:41.000''')
+Монтаж узла А по таблице-1.000
+Итого:1.000
+Отверстия и штробы под
+стены-2.000
+Итого:2.000
+Общий итог:3.000''')
         works = [r for r in rows if r[7] == 1]
-        self.assertEqual([31000.0, 10000.0], [r[6] for r in works])
-        self.assertEqual('Отверстия и штробы под зелёные стены-10.000', works[1][1])
+        self.assertEqual([1000.0, 2000.0], [r[6] for r in works])
+        self.assertEqual('Отверстия и штробы под стены-2.000', works[1][1])
         self.assertEqual(0, rows[-1][7])
         self.assertEqual('Контроль отчёта', rows[-1][0])
 

@@ -37,8 +37,10 @@ def logical_lines(text):
         if pending:
             # Open parenthetical descriptions can wrap in the middle of a word.
             open_paren=pending.count('(')>pending.count(')')
-            continuation=open_paren or (amount_of(pending) is None and not START.match(line) and not WORK_START.match(line)
-                and (bool(START.match(pending)) or line[:1].islower()))
+            # 28.11: «Отверстия и штробы под … / воздуховоды-N» — a lower-case line under a row
+            # without an amount continues it even when it starts like a work («воздуховоды»).
+            continuation=open_paren or (amount_of(pending) is None and not START.match(line) and (
+                line[:1].islower() or (not WORK_START.match(line) and bool(START.match(pending)))))
             if continuation:
                 pending+=' '+line
             else:
@@ -58,7 +60,7 @@ def parse_rows(text):
         explicit=DEAL.match(source)
         if explicit:current='Сделка №'+explicit[1]
         obj=current
-        # 28.11: «Общий итог:331.300» was read as a work of 331 300 — the report total came out ×2.
+        # 28.11: «Общий итог:N» was read as one more work — the report total came out ×2.
         if re.match(r'^'+TOTAL,lower):
             kind='Итог из PDF';sign=0;obj='Контроль отчёта';totals.append(len(rows))
         elif re.match(r'^(?:зп\b|зарплата|страховка|минус|удержан|аванс|получено)',lower):

@@ -460,16 +460,26 @@ def build_session(path, table_paths=None):
     declared_total = None
     subtotal_controls = []
 
+    # 28.11: a report in sections («…Итого:A / Вентиляция… Итого:B / Общий итог:A+B») — a
+    # section total is checked against its own section, not against everything from the top.
+    section_base = 0.0
+    after_control = False
     for number, (obj, source, kind, qty, unit, rate, amount, sign) in enumerate(rows, 1):
         mapping, inherited = mapped_object(obj, last_mapping)
         if mapping:
             last_mapping = mapping
         signed = (amount or 0) * sign
         if sign:
+            if after_control and sign > 0:
+                section_base = net_total
+            after_control = False
             net_total += signed
             object_totals[obj] = object_totals.get(obj, 0) + signed
         if kind == "Итог начислений из PDF" and amount is not None:
-            gross_controls.append({"source": source, "declared": float(amount), "calculated": net_total})
+            in_section = net_total - section_base
+            calculated = in_section if abs(float(amount) - in_section) < 0.01 else net_total
+            gross_controls.append({"source": source, "declared": float(amount), "calculated": calculated})
+            after_control = True
         if kind == "Итог из PDF" and amount is not None:
             declared_total = float(amount)
         if kind == "Подытог из PDF" and amount is not None:
