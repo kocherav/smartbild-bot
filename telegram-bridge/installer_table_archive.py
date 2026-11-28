@@ -34,6 +34,26 @@ def record(file_path, sent_at=None, sender=None, path=DEFAULT_PATH):
         return entry
 
 
+def mark_used(table_paths, report, path=DEFAULT_PATH):
+    """Mark the tables an approved report accepted (by path or content), so no other report reuses them."""
+    wanted = {os.path.realpath(p) for p in table_paths if p}
+    hashes = set()
+    for p in wanted:
+        try:
+            hashes.add(digest(p))
+        except OSError:
+            pass
+    with durable_json.locked(path):
+        data = durable_json.read(path, lambda: {"version": 1, "files": []})
+        changed = False
+        for item in data.get("files") or []:
+            if (item.get("path") in wanted or item.get("sha256") in hashes) and report not in (item.get("used_in") or []):
+                item.setdefault("used_in", []).append(report)
+                changed = True
+        if changed:
+            durable_json.save(path, data)
+
+
 def entries(path=DEFAULT_PATH):
     try:
         data = durable_json.read(path, lambda: {"version": 1, "files": []})

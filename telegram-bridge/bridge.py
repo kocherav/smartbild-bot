@@ -2909,6 +2909,20 @@ def installer_review_text(session):
 INSTALLER_ALL_TABLES = "✅ Принять все строки «по таблице»"
 
 
+INSTALLER_SPLIT_DEAL = "↔️ Разные сделки — по строкам"
+
+
+def split_deal_exception(exceptions, index):
+    """Replace a grouped «не выбрана сделка» question by one question per line (28.11)."""
+    members = exceptions[index].get("members") or []
+    if len(members) < 2:
+        return False
+    exceptions[index:index + 1] = [{**m, "lines_count": 1, "sources": [m.get("source")]} for m in members]
+    for number, item in enumerate(exceptions, 1):
+        item["id"] = number
+    return True
+
+
 def installer_exception_keyboard(item):
     if item.get("type") == "recognition":
         return {"keyboard": [[{"text": "✅ Строки и суммы сверены"}], [{"text": "⏭ Оставить вопросом"}], [{"text": "❌ Отменить отчёт"}]], "resize_keyboard": True}
@@ -2929,7 +2943,8 @@ def installer_exception_keyboard(item):
     elif item.get("type") == "deal":
         first = [{"text": "📦 Всякая всячина"}, {"text": "🔢 Указать номер сделки"}]
         second = [{"text": "⏭ Оставить вопросом"}, {"text": "🚫 Не учитывать"}]
-        return {"keyboard": [first, second, [{"text": "❌ Отменить отчёт"}]], "resize_keyboard": True, "one_time_keyboard": True}
+        split = [[{"text": INSTALLER_SPLIT_DEAL}]] if len(item.get("members") or []) > 1 else []
+        return {"keyboard": [first, *split, second, [{"text": "❌ Отменить отчёт"}]], "resize_keyboard": True, "one_time_keyboard": True}
     else:
         first = [{"text": "➕ Внеплановый расход"}, {"text": "⏭ Оставить вопросом"}]
     return {"keyboard": [first, [{"text": "🚫 Не учитывать"}, {"text": "❌ Отменить отчёт"}]], "resize_keyboard": True, "one_time_keyboard": True}
@@ -2952,9 +2967,13 @@ def send_installer_exception(token, chat_id, session):
             for row in session.get("report_lines") or [])
         for start in range(0, len(preview), 3500):
             send_message(token, chat_id, preview[start:start + 3500])
-    row_text = (f"Строк: {item.get('lines_count')}\n"
-                if item.get("type") == "deal" and item.get("lines_count", 1) > 1
-                else f"Строка: {item.get('source')}\n")
+    if item.get("type") == "deal" and item.get("lines_count", 1) > 1:
+        listed = [f"  • {m.get('source')} — {money(m.get('amount'))}" for m in (item.get("members") or [])[:15]]
+        more = len(item.get("members") or []) - len(listed)
+        row_text = (f"Строк: {item.get('lines_count')} (одна сделка на все; если сделки разные — «{INSTALLER_SPLIT_DEAL}»)\n"
+                    + "\n".join(listed) + (f"\n  … ещё {more}" if more > 0 else "") + "\n")
+    else:
+        row_text = f"Строка: {item.get('source')}\n"
     text = (
         f"Исключение {index + 1} из {len(exceptions)}\n"
         f"Объект: {item.get('object')}\n"
@@ -6287,6 +6306,11 @@ def handle_deal_ui(token, chat_id, text, _background=False):
                 installer["exception_index"] = index + 1
                 send_installer_exception(token, chat_id, installer)
                 return True
+            if value == INSTALLER_SPLIT_DEAL and item.get("type") == "deal":
+                split_deal_exception(exceptions, index)
+                installer["exception_index"] = index
+                send_installer_exception(token, chat_id, installer)
+                return True
             if value == "📦 Всякая всячина" and item.get("type") == "deal":
                 if item.get("amount") is None:
                     request_exception_amount(token, chat_id, installer, index, "всякая всячина — начислить без сделки", "Всякая всячина")
@@ -6442,6 +6466,13 @@ def handle_deal_ui(token, chat_id, text, _background=False):
         save_approved_installer_report(installer, result.get("path"))
         save_installer_fact_registry(installer)
         save_installer_object_deals(installer)
+        try:
+            installer_table_archive.mark_used(
+                list(installer.get("table_paths") or []) + [e.get("table_path") for e in installer.get("exceptions") or []],
+                os.path.basename(installer.get("source_path") or "") or str(installer.get("report")),
+                INSTALLER_TABLE_ARCHIVE_FILE)
+        except OSError as exc:
+            print(f"{LOG_PREFIX} installer table archive mark failed: {exc}", file=sys.stderr)
         installer["generated_deal_files"] = result.get("deal_files") or []
         update_deal_ui_state(chat_id, pending="installer_report_upload", installer_report=installer)
         submitter_chat_id = str(installer.get("submitted_by_chat_id") or "")

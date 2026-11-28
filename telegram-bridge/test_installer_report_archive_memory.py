@@ -88,6 +88,30 @@ class InstallerArchiveAndMemory(unittest.TestCase):
         work = [row for row in rows if row[7] == 1]
         self.assertEqual({row[0] for row in work}, {"Условный объект"})
 
+    def test_table_spent_by_another_approved_report_is_not_reused(self):
+        with tempfile.TemporaryDirectory() as directory:
+            index = os.path.join(directory, "archive.json")
+            table = self.workbook(directory, "t.xlsx", 1234)
+            archive.record(table, "2026-11-20", "installer", index)
+            archive.mark_used([table], "Отчет_20.11.2026.pdf", index)
+            path = self.report(directory, "Работа по таблице-1.234\nОбщий итог:1.234")
+            with patch.object(intake, "TABLE_ARCHIVE", index):
+                session = intake.build_session(path)
+            self.assertEqual(session["required_tables"], 1)
+
+    def test_grouped_deal_question_can_be_split_per_line(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = self.report(directory, "Условный объект\nРабота А-100\nРабота Б-200\nОбщий итог:300")
+            with patch.object(intake, "OBJECT_DEALS", os.path.join(directory, "missing.json")):
+                session = intake.build_session(path)
+            exceptions = session["exceptions"]
+            index = next(i for i, e in enumerate(exceptions) if e["type"] == "deal")
+            self.assertIn(bridge.INSTALLER_SPLIT_DEAL, json.dumps(bridge.installer_exception_keyboard(exceptions[index]), ensure_ascii=False))
+            self.assertTrue(bridge.split_deal_exception(exceptions, index))
+            deals = [e for e in exceptions if e["type"] == "deal"]
+            self.assertEqual([100, 200], [e["amount"] for e in deals])
+            self.assertEqual(list(range(1, len(exceptions) + 1)), [e["id"] for e in exceptions])
+
 
 if __name__ == "__main__":
     unittest.main()

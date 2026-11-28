@@ -88,8 +88,11 @@ def archive_amounts(entry):
     return set()
 
 
-def attach_archived_tables(exceptions, archive_path=TABLE_ARCHIVE):
-    entries = installer_table_archive.entries(archive_path)
+def attach_archived_tables(exceptions, archive_path=TABLE_ARCHIVE, report=None):
+    # A table already accepted in another approved report is spent: reusing it would pay the same
+    # work twice when a later report repeats the amount.
+    entries = [e for e in installer_table_archive.entries(archive_path)
+               if not e.get("used_in") or (report and report in e["used_in"])]
     by_hash = {}
     for entry in entries:
         by_hash.setdefault(entry.get("sha256") or entry.get("path"), entry)
@@ -616,6 +619,9 @@ def build_session(path, table_paths=None):
             previous.setdefault("sources", []).append(item.get("source"))
         else:
             grouped.append({**item, "lines_count": 1, "sources": [item.get("source")]})
+            previous = grouped[-1]
+        # The owner may answer «разные сделки — по строкам»: the bridge restores these.
+        previous.setdefault("members", []).append(dict(item))
     exceptions = grouped
 
     ocr_pages = getattr(text, "ocr_pages", [])
@@ -636,7 +642,7 @@ def build_session(path, table_paths=None):
                 "source": control["source"], "amount": control["declared"] - control["calculated"],
                 "type": "recognition", "reason": f"промежуточный итог {control['declared']:.2f} не совпадает с суммой строк {control['calculated']:.2f}; требуется сверка"})
     unmatched_files = attach_tables(exceptions, table_paths or [])
-    attach_archived_tables(exceptions, TABLE_ARCHIVE)
+    attach_archived_tables(exceptions, TABLE_ARCHIVE, os.path.basename(path))
     discrepancy = (declared_total - net_total) if declared_total is not None else 0
     probable = []
     for control in subtotal_controls:
