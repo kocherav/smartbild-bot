@@ -76,10 +76,10 @@ def parse_rows(text):
             obj=current;kind='Заголовок';sign=0
         else:
             kind='Работа'
-            # An explicit site name ends inheritance from the previous numbered deal.
-            site=re.search(r'\s(?:в|на)\s+([^\d()]+?)(?:\s*[-–—]\s*\d)',source,re.I)
-            if site and not re.match(r'^(?:потолке|санузле|стене|полу|объекте)\b',site[1],re.I):
-                current=site[1].strip();obj=current
+            # A place inside a work description ("cable in a room") is not an object header.
+            # Objects are accepted only as their own heading line above.
+            if re.fullmatch(r'Сделка №\d+', current) and re.search(r'\s(?:в|на)\s+[^\d()]+?\s*[-–—]\s*\d', source, re.I):
+                current='Объект не указан';obj=current
             formula=re.search(r'(\d+(?:[.,]\d+)?)\s*(м|шт\.?)?\s*[xх×]\s*('+MONEY+r')\s*(?:р\.?|руб\.?|₽)?\s*=',source,re.I)
             if formula:
                 qty=money(formula[1]);unit=formula[2];rate=money(formula[3])
