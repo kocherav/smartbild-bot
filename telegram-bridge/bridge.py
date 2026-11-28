@@ -2879,6 +2879,9 @@ def installer_review_text(session):
     return "\n".join(lines)
 
 
+INSTALLER_ALL_TABLES = "✅ Принять все строки «по таблице»"
+
+
 def installer_exception_keyboard(item):
     if item.get("type") == "recognition":
         return {"keyboard": [[{"text": "✅ Строки и суммы сверены"}], [{"text": "⏭ Оставить вопросом"}], [{"text": "❌ Отменить отчёт"}]], "resize_keyboard": True}
@@ -2890,6 +2893,10 @@ def installer_exception_keyboard(item):
         ], "resize_keyboard": True, "one_time_keyboard": True}
     if item.get("type") == "table":
         first = [{"text": "✅ Принять выполнение таблицы"}, {"text": "🔢 Выбрать позиции позже"}]
+        # 28.11: seven «по таблице» lines meant seven identical questions — one button answers them all.
+        return {"keyboard": [first, [{"text": INSTALLER_ALL_TABLES}], [{"text": "💰 Учесть одной суммой"}],
+                             [{"text": "⏭ Оставить вопросом"}, {"text": "❌ Отменить отчёт"}]],
+                "resize_keyboard": True, "one_time_keyboard": True}
     elif item.get("type") == "settlement":
         first = [{"text": "✅ Подтвердить операцию"}, {"text": "⏭ Оставить вопросом"}]
     elif item.get("type") == "deal":
@@ -6237,6 +6244,13 @@ def handle_deal_ui(token, chat_id, text, _background=False):
                 "➕ Внеплановый расход": "внеплановый расход",
                 "🚫 Не учитывать": "не учитывать",
             }
+            if value == INSTALLER_ALL_TABLES and item.get("type") == "table":
+                for other in exceptions:
+                    if other.get("type") == "table" and not other.get("resolution") and other.get("amount") is not None:
+                        other["resolution"] = "выполнение принято по таблице"
+                installer["exception_index"] = index + 1
+                send_installer_exception(token, chat_id, installer)
+                return True
             if value == "📦 Всякая всячина" and item.get("type") == "deal":
                 if item.get("amount") is None:
                     request_exception_amount(token, chat_id, installer, index, "всякая всячина — начислить без сделки", "Всякая всячина")
@@ -6321,6 +6335,20 @@ def handle_deal_ui(token, chat_id, text, _background=False):
             exceptions[index]["deal_id"] = match.group(0)
             exceptions[index]["resolution"] = f"сделка №{match.group(0)}"
             target = exceptions[index]
+            # 28.11: a report without object names asked «к какой сделке?» for every line. One answer
+            # now covers every line of the same object; lines without a sum still ask for it.
+            for other in exceptions:
+                if other is target or other.get("object") != target.get("object"):
+                    continue
+                if not other.get("deal_id"):
+                    other["deal_id"] = match.group(0)
+                if other.get("type") == "deal" and not other.get("resolution") and other.get("amount") is not None:
+                    other["resolution"] = f"сделка №{match.group(0)}"
+            for line in installer.get("report_lines") or []:
+                if not line.get("deal_id") and line.get("object") == target.get("object"):
+                    line["deal_id"] = match.group(0)
+                    line["deal_essence"] = "выбрано руководителем"
+                    line["mapping_confidence"] = 1.0
             for line in installer.get("report_lines") or []:
                 if (
                     not line.get("deal_id")
