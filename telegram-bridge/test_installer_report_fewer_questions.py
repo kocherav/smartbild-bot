@@ -50,6 +50,8 @@ class FewerQuestions(unittest.TestCase):
         self.assertEqual(12200.0, s['net_total'])           # his first section adds up to 8 200, he wrote 7 800
         reasons = [e['reason'] for e in s['exceptions'] if e['type'] == 'recognition']
         self.assertTrue(any('7800.00' in r and '8200.00' in r for r in reasons))
+        # TASK-20261128-03: «Итого:6.800» after the deduction follows from his own 7 800 — one slip, one question.
+        self.assertEqual(1, sum('промежуточный итог' in r for r in reasons))
         self.assertFalse(any('5000.00' in r for r in reasons))      # the second section adds up
 
     def test_one_deal_number_and_one_table_button_answer_the_report(self):
