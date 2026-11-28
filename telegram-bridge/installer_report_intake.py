@@ -11,8 +11,12 @@ from datetime import datetime
 from openpyxl import load_workbook
 
 from installer_report_text import parse_rows, docx_text, extract_pdf
+import durable_json
+import installer_table_archive
 
 FACT_REGISTRY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "installer_fact_registry.json")
+TABLE_ARCHIVE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "installer_table_archive.json")
+OBJECT_DEALS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "installer_object_deals.json")
 
 
 CONTROL_TYPES = {"Заголовок", "Итог из PDF", "Итог начислений из PDF", "Подытог из PDF"}
@@ -37,11 +41,75 @@ def pdf_text(path):
     return result
 
 
-def mapped_object(obj, last_mapping):
+def normalize_object(obj):
+    return re.sub(r"\s+", " ", re.sub(r"[«»„“”\"']", " ", str(obj or "")).casefold().replace("ё", "е")).strip()
+
+
+def object_deal_memory(path=OBJECT_DEALS):
+    try:
+        data = durable_json.read(path, lambda: {"version": 1, "objects": {}})
+        return data.get("objects") or {}
+    except (OSError, ValueError, TypeError):
+        return {}
+
+
+def mapped_object(obj, last_mapping, memory=None):
     match = re.fullmatch(r"Сделка №(\d+)", obj)
     if match:
         return (match[1], "номер из отчёта", 1.0), False
+    remembered = (memory or {}).get(normalize_object(obj))
+    if remembered and remembered.get("deal_id"):
+        date = remembered.get("report_date") or remembered.get("report") or "предыдущего отчёта"
+        return (str(remembered["deal_id"]), f"как в отчёте от {date}", 0.9), False
     return None, False
+
+
+def archive_amounts(entry):
+    """Best-effort current-execution totals; an archive file can never break intake."""
+    path = entry.get("path") or ""
+    try:
+        extension = os.path.splitext(path)[1].casefold()
+        if extension in (".xlsx", ".xlsm"):
+            values = []
+            for profile in table_profiles(path):
+                columns = [c for c in profile.get("completion_columns") or [] if c.get("footer") is not None]
+                columns = columns or [c for c in profile.get("completion_columns") or [] if c.get("sum") is not None]
+                if columns:
+                    current = max(columns, key=lambda c: int(c["column"]))
+                    values.append(float(current["footer"] if current.get("footer") is not None else current["sum"]))
+                    column = str(current["column"])
+                    values.extend(float(row["extra_values"][column]) for row in profile.get("rows") or []
+                                  if (row.get("extra_values") or {}).get(column) not in (None, 0))
+            return set(values)
+        if extension == ".pdf":
+            return amounts_in_text(pdf_text(path))
+    except Exception:
+        return set()
+    return set()
+
+
+def attach_archived_tables(exceptions, archive_path=TABLE_ARCHIVE):
+    entries = installer_table_archive.entries(archive_path)
+    by_hash = {}
+    for entry in entries:
+        by_hash.setdefault(entry.get("sha256") or entry.get("path"), entry)
+    candidates = [(entry, archive_amounts(entry)) for entry in by_hash.values()]
+    targets = [item for item in exceptions if item.get("type") == "table" and not item.get("table_path") and item.get("amount") is not None]
+    for target in targets:
+        hits = [entry for entry, values in candidates if any(abs(float(target["amount"]) - value) < 0.01 for value in values)]
+        # A table total/current row must point to exactly one report line. Repeated files carrying
+        # that same execution are archive copies, not additional report matches.
+        line_hits = [item for item in targets if any(abs(float(item["amount"]) - value) < 0.01
+                                                     for _entry, values in candidates for value in values)]
+        same_amount = [item for item in line_hits if abs(float(item["amount"]) - float(target["amount"])) < 0.01]
+        if not hits or len(same_amount) != 1:
+            continue
+        entry = sorted(hits, key=lambda item: str(item.get("date") or ""))[-1]
+        target.update(table_file=os.path.basename(entry.get("path") or ""), table_path=entry.get("path"),
+                      table_kind="archive", table_rows=[], table_rows_count=0,
+                      table_match_confidence=0.9, completion_matches_report=True,
+                      resolution="закрыто ранее присланной таблицей",
+                      reason=f"таблица из ранее присланных: {os.path.basename(entry.get('path') or '')}, {entry.get('date') or 'дата не указана'}")
 
 
 def number(value):
@@ -459,6 +527,7 @@ def build_session(path, table_paths=None):
     object_totals = {}
     declared_total = None
     subtotal_controls = []
+    memory = object_deal_memory(OBJECT_DEALS)
 
     # 28.11: a report in sections («…Итого:A / Вентиляция… Итого:B / Общий итог:A+B») — a
     # section total is checked against its own section, not against everything from the top.
@@ -466,7 +535,7 @@ def build_session(path, table_paths=None):
     after_control = False
     last_declared, net_at_last_control = None, 0.0
     for number, (obj, source, kind, qty, unit, rate, amount, sign) in enumerate(rows, 1):
-        mapping, inherited = mapped_object(obj, last_mapping)
+        mapping, inherited = mapped_object(obj, last_mapping, memory)
         if mapping:
             last_mapping = mapping
         signed = (amount or 0) * sign
@@ -535,6 +604,20 @@ def build_session(path, table_paths=None):
         automatic_count += 1
         automatic_sum += amount or 0
 
+    # One decision per object: its answer is already propagated to every report line by bridge.
+    grouped = []
+    for item in exceptions:
+        if item.get("type") != "deal":
+            grouped.append(item); continue
+        previous = next((x for x in grouped if x.get("type") == "deal" and x.get("object") == item.get("object")), None)
+        if previous:
+            previous["lines_count"] += 1
+            previous["amount"] = (previous.get("amount") or 0) + (item.get("amount") or 0)
+            previous.setdefault("sources", []).append(item.get("source"))
+        else:
+            grouped.append({**item, "lines_count": 1, "sources": [item.get("source")]})
+    exceptions = grouped
+
     ocr_pages = getattr(text, "ocr_pages", [])
     if ocr_pages:
         exceptions.append({"id": len(exceptions) + 1, "object": "Контроль отчёта",
@@ -553,6 +636,7 @@ def build_session(path, table_paths=None):
                 "source": control["source"], "amount": control["declared"] - control["calculated"],
                 "type": "recognition", "reason": f"промежуточный итог {control['declared']:.2f} не совпадает с суммой строк {control['calculated']:.2f}; требуется сверка"})
     unmatched_files = attach_tables(exceptions, table_paths or [])
+    attach_archived_tables(exceptions, TABLE_ARCHIVE)
     discrepancy = (declared_total - net_total) if declared_total is not None else 0
     probable = []
     for control in subtotal_controls:
@@ -582,9 +666,9 @@ def build_session(path, table_paths=None):
         "automatic_count": automatic_count,
         "automatic_sum": automatic_sum,
         "exceptions": exceptions,
-        "required_tables": len(table_exceptions),
+        "required_tables": len([item for item in table_exceptions if not item.get("resolution")]),
         "attached_tables": len([item for item in table_exceptions if item.get("table_file")]),
-        "table_requests": [{"object": item["object"], "source": item["source"], "deal_id": item.get("deal_id")} for item in table_exceptions],
+        "table_requests": [{"object": item["object"], "source": item["source"], "deal_id": item.get("deal_id")} for item in table_exceptions if not item.get("resolution")],
         "unmatched_files": unmatched_files,
         "net_total": net_total,
         "declared_total": declared_total,

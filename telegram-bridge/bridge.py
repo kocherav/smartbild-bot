@@ -54,6 +54,8 @@ from workflow_runtime import Store as WorkflowStore
 from ui_context import StateStore
 import deal_context
 import installer_table_waiver
+import installer_table_archive
+from installer_report_intake import normalize_object
 import process_tree
 from difflib import SequenceMatcher
 from datetime import datetime, timezone, timedelta
@@ -74,6 +76,8 @@ DOCUMENT_JOBS_LOCK_FILE = os.path.join(BASE_DIR, "document_jobs.lock")
 INSTALLER_FACT_REGISTRY_FILE = os.path.join(BASE_DIR, "installer_fact_registry.json")
 INSTALLER_APPROVED_REPORTS_FILE = os.path.join(BASE_DIR, "installer_approved_reports.json")
 INSTALLER_APPROVED_REPORTS_DIR = os.path.join(BASE_DIR, "approved_installer_reports")
+INSTALLER_TABLE_ARCHIVE_FILE = os.path.join(BASE_DIR, "installer_table_archive.json")
+INSTALLER_OBJECT_DEALS_FILE = os.path.join(BASE_DIR, "installer_object_deals.json")
 EDO_RECIPIENT_CHAT_FILE = os.path.join(BASE_DIR, "edo_recipient_chat_id.txt")
 EDO_DISPATCH_FILE = os.path.join(BASE_DIR, "edo_dispatch_registry.json")
 MODEL_LOCK_FILE = os.path.join(BASE_DIR, "model_worker.lock")
@@ -2786,6 +2790,29 @@ def save_installer_fact_registry(session):
     durable_json.save(INSTALLER_FACT_REGISTRY_FILE,registry)
 
 
+@durable_json.transaction(lambda: INSTALLER_OBJECT_DEALS_FILE)
+def save_installer_object_deals(session):
+    """Remember an approved unambiguous object assignment."""
+    data = durable_json.read(INSTALLER_OBJECT_DEALS_FILE, lambda: {"version": 1, "objects": {}})
+    objects = data.setdefault("objects", {})
+    assignments = {}
+    for line in session.get("report_lines") or []:
+        if line.get("deal_id"):
+            assignments.setdefault(line.get("object"), set()).add(str(line["deal_id"]))
+    for item in session.get("objects") or []:
+        if item.get("deal_id"):
+            assignments.setdefault(item.get("name"), set()).add(str(item["deal_id"]))
+    blocked = {normalize_object(value) for value in
+               ("Объект не указан", "Контроль отчёта", "Взаиморасчёты", "Объект из Excel")}
+    for name, deal_ids in assignments.items():
+        key = normalize_object(name)
+        if not key or key in blocked or len(deal_ids) != 1:
+            continue
+        objects[key] = {"object": name, "deal_id": next(iter(deal_ids)),
+                        "report_date": session.get("report_date") or session.get("report")}
+    durable_json.save(INSTALLER_OBJECT_DEALS_FILE, data)
+
+
 def money(value):
     if value is None:
         return "сумма не указана"
@@ -2925,10 +2952,13 @@ def send_installer_exception(token, chat_id, session):
             for row in session.get("report_lines") or [])
         for start in range(0, len(preview), 3500):
             send_message(token, chat_id, preview[start:start + 3500])
+    row_text = (f"Строк: {item.get('lines_count')}\n"
+                if item.get("type") == "deal" and item.get("lines_count", 1) > 1
+                else f"Строка: {item.get('source')}\n")
     text = (
         f"Исключение {index + 1} из {len(exceptions)}\n"
         f"Объект: {item.get('object')}\n"
-        f"Строка: {item.get('source')}\n"
+        f"{row_text}"
         f"Сумма: {money(item.get('amount'))}\n"
         f"Причина: {item.get('reason')}"
     )
@@ -3024,6 +3054,12 @@ INSTALLER_ARCHIVE_NAME = "Сергей Деревянко"
 def archive_installer_files(token, chat_id, paths, report_date, kind):
     """Owner 22.11: copy installer report files to OneDrive at once (in the background)."""
     paths = [p for p in paths if p]
+    if kind == "Таблицы":
+        for path in paths:
+            try:
+                installer_table_archive.record(path, report_date, chat_id, INSTALLER_TABLE_ARCHIVE_FILE)
+            except OSError as exc:
+                print(f"{LOG_PREFIX} installer table index failed for {os.path.basename(path)}: {exc}", file=sys.stderr)
 
     def job():
         for path in paths:
@@ -6405,6 +6441,7 @@ def handle_deal_ui(token, chat_id, text, _background=False):
             send_message(token, chat_id, "Работы приняты в едином монтажном кабинете. Обновление сводного реестра отложено и будет повторено автоматически. Не загружайте отчёт заново: начисления уже сохранены.")
         save_approved_installer_report(installer, result.get("path"))
         save_installer_fact_registry(installer)
+        save_installer_object_deals(installer)
         installer["generated_deal_files"] = result.get("deal_files") or []
         update_deal_ui_state(chat_id, pending="installer_report_upload", installer_report=installer)
         submitter_chat_id = str(installer.get("submitted_by_chat_id") or "")

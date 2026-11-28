@@ -171,6 +171,8 @@ class IntakeTests(unittest.TestCase):
             bridge.handle_deal_ui('fake','test','861',_background=True)
         saved=update.call_args.kwargs['installer_report']
         rows=[e for e in saved['exceptions'] if e['object']=='Дитейлинг']
-        self.assertEqual(len(rows),6)
-        self.assertTrue(all(e['deal_id']=='861' and e.get('resolution') for e in rows))
-        self.assertTrue(any(e['object']=='зоовете' and not e.get('resolution') for e in saved['exceptions']))
+        self.assertEqual(len(rows),1)
+        self.assertEqual(rows[0]['lines_count'],6)
+        self.assertTrue(all(line['deal_id']=='861' for line in saved['report_lines'] if line['object']=='Дитейлинг'))
+        self.assertTrue(rows[0].get('resolution'))
+        self.assertTrue(any(e['object']=='Объект не указан' and not e.get('resolution') for e in saved['exceptions']))
