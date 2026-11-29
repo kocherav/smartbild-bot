@@ -2895,8 +2895,20 @@ def installer_objects_text(session):
 def installer_review_text(session):
     exceptions = session.get("exceptions") or []
     unresolved = [item for item in exceptions if not item.get("resolution") or item.get("resolution") == "оставлено вопросом"]
+    accounted = [
+        item for item in session.get("report_lines") or []
+        if item.get("sign") not in (None, 0) and item.get("amount") is not None
+    ]
+    if accounted and not unresolved:
+        count = len(accounted)
+        total = session.get("payable_amount")
+        if total is None:
+            total = session.get("net_total")
+        heading = f"Подготовлено к утверждению: {count} строк на {money(total)}."
+    else:
+        heading = f"Понятные строки: {session.get('automatic_count', 0)} на {money(session.get('automatic_sum', 0))}."
     lines = [
-        f"Понятные строки: {session.get('automatic_count', 0)} на {money(session.get('automatic_sum', 0))}.",
+        heading,
         f"Требуют решения: {len(unresolved)}.",
     ]
     for item in unresolved[:8]:

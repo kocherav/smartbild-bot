@@ -35,6 +35,21 @@ class InstallerReportInMenu(unittest.TestCase):
         sent = self.run_ui(bridge.INSTALLER_OPEN_REPORT, {'incoming_installer_report': {'report_date': '20.11.2026', 'exceptions': []}})
         self.assertIs(bridge.INSTALLER_REPORT_REVIEW_KEYBOARD, sent[0][1])
 
+    def test_resolved_report_shows_real_rows_instead_of_zero_automatic_counter(self):
+        report = {
+            'automatic_count': 0, 'automatic_sum': 0,
+            'payable_amount': 335300,
+            'report_lines': [
+                {'sign': 1, 'amount': 398300},
+                {'sign': -1, 'amount': 63000},
+                {'sign': 0, 'amount': 331300},
+            ],
+            'exceptions': [{'resolution': 'сделка №861'}],
+        }
+        text = bridge.installer_review_text(report)
+        self.assertIn('Подготовлено к утверждению: 2 строк на 335 300,00 ₽', text)
+        self.assertNotIn('0 на 0,00 ₽', text)
+
 
     def test_installation_reports_list_shows_the_installer_report(self):
         with patch.object(bridge, 'run_installation_workflow', return_value={'ok': True, 'result': []}):
