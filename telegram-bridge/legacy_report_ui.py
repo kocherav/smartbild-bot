@@ -10,6 +10,7 @@ PENDING_CONFIRM='installer_report_bundle_confirm'
 PENDING_MAP='installer_report_bundle_map'
 PENDING_COST='installer_report_material_review'
 EXTRA='🧾 Учесть отдельной затратой'
+AUTO='🧮 Подобрать незакрытые работы'
 EDIT='✏️ Изменить распределение'
 PENDING_EDIT='installer_report_bundle_edit'
 COST_ADD='✅ Учесть материалы отдельно'
@@ -42,14 +43,14 @@ def stage(bridge,token,chat_id,session):
     if preview.get('review'):
         row=preview['review'][0]; works=(preview.get('candidates_by_deal') or {}).get(row['deal_id']) or []
         bridge.update_deal_ui_state(chat_id,pending=PENDING_MAP,installer_report=session,installer_bundle_preview=preview)
-        choices='\n'.join(f"ID {w['id']} — {w['name']}, {w.get('unit')}; плановая расценка {bridge.money(w['rate'])}" for w in works if w.get('active',True))
+        choices='\n'.join(f"ID {w['id']} — {w['name']}, {w.get('unit')}; остаток {remaining_qty(w):g}; плановая расценка {bridge.money(w['rate'])}" for w in works if available(w))
         text=(f"Сборный отчёт: нужно сопоставить строку со сделкой №{row['deal_id']}.\n"
               f"{row['name']}\nОбъём отчёта: {row.get('quantity')}; единица: {row.get('unit')}; сумма: {row.get('amount')} ₽.\n"
               f"Причина: {row['reason']}\n\n{choices}\n\n"
               "Введите ID работы. Если количество или единицы отличаются — ID и объём в единицах ведомости через точку с запятой: 123; 2.5. "
               "Сумма строки отчёта останется прежней и будет показана перед утверждением. Данные ещё не записаны.")
         text+='\nЕсли соответствующей работы нет, выберите «Учесть отдельной затратой»: сумма войдёт в фактическую себестоимость этой сделки без закрытия объёма чужой работы.'
-        bridge.send_message(token,chat_id,text,{'keyboard':[[{'text':EXTRA}],[{'text':'❌ Отмена'}]],'resize_keyboard':True})
+        bridge.send_message(token,chat_id,text,{'keyboard':[[{'text':AUTO}],[{'text':EXTRA}],[{'text':'❌ Отмена'}]],'resize_keyboard':True})
         return False
     if not preview.get('ready'):
         bridge.send_message(token,chat_id,'В сборном отчёте нет сопоставленных работ для приёмки. Отдельные расчёты и нераспределённые строки не превращены в работы автоматически.')
@@ -92,10 +93,17 @@ def apply_material_decision(session,preview,text):
 
 def apply_mapping(session,preview,text):
     row=preview['review'][0]
+    if text==AUTO:
+        allocations=auto_allocations(row,(preview.get('candidates_by_deal') or {}).get(row['deal_id']) or [])
+        updated=copy.deepcopy(session);target,_=source_target(updated,row)
+        target.pop('extra_cost_confirmed',None);target.pop('work_item_id',None)
+        target['work_allocations']=allocations
+        return updated
     if text==EXTRA:
         updated=copy.deepcopy(session);target,_=source_target(updated,row)
         target['extra_cost_confirmed']=True
         target.pop('work_item_id',None)
+        target.pop('work_allocations',None)
         return updated
     match=re.fullmatch(r'\s*(?:ID\s*)?(\d+)(?:\s*;\s*(\d+(?:[.,]\d+)?))?\s*',text,re.I)
     if not match:raise ValueError('Введите ID работы или ID; количество')
@@ -111,9 +119,43 @@ def apply_mapping(session,preview,text):
     if not math.isfinite(qty) or qty<=0:raise ValueError('Количество должно быть больше нуля')
     updated=copy.deepcopy(session);target,quantity_key=source_target(updated,row)
     target.pop('extra_cost_confirmed',None)
+    target.pop('work_allocations',None)
     target.update(work_item_id=str(work['id']),unit=work['unit'],manual_amount_confirmed=True)
     target[quantity_key]=qty
     return updated
+
+def remaining_qty(work):
+    return max(0.0,float(work.get('planned_qty') or 0)-float(work.get('accepted_qty') or 0))
+
+def available(work):
+    return bool(work.get('active',True)) and remaining_qty(work)>1e-9 and float(work.get('rate') or 0)>0
+
+def auto_allocations(row,works):
+    """Find an exact, deterministic allocation in whole declared units."""
+    target=int(round(float(row.get('amount') or 0)*100))
+    if target<=0:raise ValueError('Для подбора нужна положительная сумма строки')
+    candidates=[]
+    for work in works:
+        if not available(work):continue
+        rate=int(round(float(work['rate'])*100));remaining=remaining_qty(work)
+        whole=int(math.floor(remaining+1e-9))
+        if rate>0 and whole>0:candidates.append((work,rate,whole))
+    states={0:[]}
+    for work,rate,limit in candidates:
+        next_states=dict(states)
+        for total,chosen in list(states.items()):
+            cap=min(limit,(target-total)//rate)
+            for qty in range(cap,0,-1):
+                amount=total+qty*rate
+                if amount not in next_states:
+                    next_states[amount]=chosen+[(work,qty,qty*rate)]
+        states=next_states
+        if target in states:break
+    if target not in states:
+        maximum=sum(rate*limit for _,rate,limit in candidates)
+        raise ValueError(f'Точную сумму из незакрытых объёмов подобрать нельзя. Доступно по целым единицам: {maximum/100:,.2f} ₽')
+    return [{'work_item_id':str(work['id']),'quantity':qty,'unit':work.get('unit'),
+             'amount':amount/100,'name':work.get('name')} for work,qty,amount in states[target]]
 
 def source_target(session,row):
     parts=row['source_key'].split(':')

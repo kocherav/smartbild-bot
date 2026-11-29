@@ -35,6 +35,34 @@ class LegacyUITests(unittest.TestCase):
         self.assertEqual('шт',session['report_lines'][0]['unit'])
         with self.assertRaises(ValueError):ui.apply_mapping(session,preview,'6; 2')
 
+    def test_auto_mapping_uses_only_open_balances_and_exact_sum(self):
+        session={'report_lines':[{'source':'Отопление','amount':1500,'deal_id':'1'}]}
+        works=[{'id':1,'name':'closed','unit':'шт.','planned_qty':1,'accepted_qty':1,'rate':1000,'active':1},
+            {'id':2,'name':'open A','unit':'шт.','planned_qty':2,'accepted_qty':0,'rate':500,'active':1},
+            {'id':3,'name':'open B','unit':'шт.','planned_qty':1,'accepted_qty':0,'rate':500,'active':1}]
+        preview={'review':[{'deal_id':'1','source_key':'line:0','amount':1500}],'candidates_by_deal':{'1':works}}
+        updated=ui.apply_mapping(session,preview,ui.AUTO)
+        allocations=updated['report_lines'][0]['work_allocations']
+        self.assertEqual(1500,sum(x['amount'] for x in allocations))
+        self.assertEqual({'2','3'},{x['work_item_id'] for x in allocations})
+        self.assertNotIn('work_allocations',session['report_lines'][0])
+
+    def test_auto_mapping_rejects_non_exact_amount(self):
+        row={'deal_id':'1','amount':750}
+        works=[{'id':2,'name':'open','unit':'шт.','planned_qty':1,'accepted_qty':0,'rate':500,'active':1}]
+        with self.assertRaisesRegex(ValueError,'Точную сумму'):ui.auto_allocations(row,works)
+
+    def test_auto_mapping_expands_to_canonical_preview_without_overrun(self):
+        from legacy_report_plan import plan
+        session={'report_lines':[{'source':'Отопление','amount':1500,'deal_id':'1','work_allocations':[
+            {'work_item_id':'2','quantity':2,'unit':'шт.','amount':1000,'name':'A'},
+            {'work_item_id':'3','quantity':1,'unit':'шт.','amount':500,'name':'B'}]}]}
+        works={'1':[{'id':2,'name':'A','unit':'шт.','planned_qty':2,'accepted_qty':0,'rate':500,'active':1},
+                    {'id':3,'name':'B','unit':'шт.','planned_qty':1,'accepted_qty':0,'rate':500,'active':1}]}
+        result=plan(session,works)
+        self.assertTrue(result['ready']);self.assertEqual('1500',result['total'])
+        self.assertEqual(['2','3'],[x['work_item_id'] for x in result['matched']])
+
     def test_stage_only_previews_never_accepts(self):
         with tempfile.TemporaryDirectory() as tmp:
             source=Path(tmp)/'report.pdf'; source.write_bytes(b'fixture')

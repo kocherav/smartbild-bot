@@ -5543,7 +5543,7 @@ def handle_deal_ui(token, chat_id, text, _background=False):
         row=rows[int(value)-1];preview['review']=[row]
         update_deal_ui_state(chat_id,pending=legacy_report_ui.PENDING_MAP,installer_bundle_preview=preview)
         works=(preview.get('candidates_by_deal') or {}).get(row['deal_id']) or []
-        send_message(token,chat_id,f"{row['name']} — {row['amount']} ₽, сделка №{row['deal_id']}.\nВыберите отдельную затрату либо введите ID работы; количество.\n"+'\n'.join(f"ID {w['id']} — {w['name']} ({w.get('unit')})" for w in works if w.get('active',True)),{'keyboard':[[{'text':legacy_report_ui.EXTRA}],[{'text':'❌ Отмена'}]],'resize_keyboard':True})
+        send_message(token,chat_id,f"{row['name']} — {row['amount']} ₽, сделка №{row['deal_id']}.\nВыберите автоподбор, отдельную затрату либо введите ID работы; количество.\n"+'\n'.join(f"ID {w['id']} — {w['name']} ({w.get('unit')})" for w in works if legacy_report_ui.available(w)),{'keyboard':[[{'text':legacy_report_ui.AUTO}],[{'text':legacy_report_ui.EXTRA}],[{'text':'❌ Отмена'}]],'resize_keyboard':True})
         return True
     if pending_now==legacy_report_ui.PENDING_COST:
         try:
