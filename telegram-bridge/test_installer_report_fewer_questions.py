@@ -63,7 +63,9 @@ class FewerQuestions(unittest.TestCase):
         def update(chat_id, **kw):
             state.update(kw)
         with patch.object(bridge, 'current_deal_ui_state', side_effect=lambda c: dict(state)), \
-             patch.object(bridge, 'update_deal_ui_state', side_effect=update), patch.object(bridge, 'send_message'):
+             patch.object(bridge, 'update_deal_ui_state', side_effect=update), \
+             patch.object(bridge, 'send_message'), \
+             patch.object(bridge.legacy_report_ui, 'stage', return_value=True) as stage:
             bridge.send_installer_exception('t', 'owner', state['installer_report'])
             for _ in range(40):
                 inst = state['installer_report']
@@ -85,6 +87,7 @@ class FewerQuestions(unittest.TestCase):
                     value = '✅ Строки и суммы сверены'
                 bridge.handle_deal_ui('t', 'owner', value, _background=True)
                 presses += 1
+        stage.assert_called_once()
         self.assertLessEqual(presses, 10)        # was 21 questions on 26.11
         self.assertTrue(all(e.get('resolution') for e in state['installer_report']['exceptions']))
 
