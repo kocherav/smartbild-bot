@@ -23,8 +23,11 @@ def number(value):
 
 def plan(session,works_by_deal):
     matched=[]; review=[]; sources=[]; represented=set()
+    # «Не учитывать», «всякая всячина» and open questions never become a deal's work cost.
+    skip=('не учитывать','всякая всячина','оставлено вопросом','выбрать позиции позже')
     resolved={(str(item.get('deal_id') or ''),norm(item.get('source'))):item.get('resolution')
-              for item in session.get('exceptions') or [] if item.get('resolution')}
+              for item in session.get('exceptions') or [] if item.get('resolution')
+              and not str(item.get('resolution')).casefold().startswith(skip)}
     for table_index,table in enumerate(session.get('exceptions') or []):
         if table.get('type')!='table' or not table.get('table_rows'): continue
         deal=str(table.get('deal_id') or '')
@@ -72,7 +75,7 @@ def plan(session,works_by_deal):
         if (deal,norm(item.get('source'))) in line_keys or (deal,norm(item.get('source'))) in represented: continue
         sources.append({'deal_id':deal,'source_key':f'exception:{index}','name':item.get('source'),
             'unit':item.get('unit'),'quantity':item.get('qty'),'amount':item.get('amount'),
-            'resolution':item.get('resolution'),
+            'resolution':resolved.get((deal,norm(item.get('source')))),
             'extra_cost_confirmed':item.get('extra_cost_confirmed',False),'work_item_id':item.get('work_item_id'),'manual_amount_confirmed':item.get('manual_amount_confirmed',False),'work_allocations':item.get('work_allocations')})
     expanded=[]
     for row in sources:

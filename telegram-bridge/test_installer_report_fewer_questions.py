@@ -63,7 +63,8 @@ class FewerQuestions(unittest.TestCase):
         def update(chat_id, **kw):
             state.update(kw)
         with patch.object(bridge, 'current_deal_ui_state', side_effect=lambda c: dict(state)), \
-             patch.object(bridge, 'update_deal_ui_state', side_effect=update), patch.object(bridge, 'send_message'):
+             patch.object(bridge, 'update_deal_ui_state', side_effect=update), patch.object(bridge, 'send_message'), \
+             patch.object(bridge, 'run_installation_workflow', return_value={'ok': False, 'error': 'offline'}):
             bridge.send_installer_exception('t', 'owner', state['installer_report'])
             for _ in range(40):
                 inst = state['installer_report']

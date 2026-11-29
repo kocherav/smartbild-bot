@@ -32,7 +32,10 @@ class InstallerReportInMenu(unittest.TestCase):
         self.assertEqual('Отчётов монтажника на утверждении нет.', sent[0][0])
 
     def test_open_button_with_a_report_opens_it(self):
-        sent = self.run_ui(bridge.INSTALLER_OPEN_REPORT, {'incoming_installer_report': {'report_date': '20.11.2026', 'exceptions': []}})
+        # A report with open questions opens on the review screen; a fully resolved one goes straight to the
+        # final preview with the single «✅ Утвердить черновик» (TASK-20261129-01).
+        report = {'report_date': '20.11.2026', 'exceptions': [{'type': 'deal', 'object': 'Условный объект', 'source': 'Условная работа', 'reason': 'не выбрана сделка'}]}
+        sent = self.run_ui(bridge.INSTALLER_OPEN_REPORT, {'incoming_installer_report': report})
         self.assertIs(bridge.INSTALLER_REPORT_REVIEW_KEYBOARD, sent[0][1])
 
     def test_resolved_report_shows_real_rows_instead_of_zero_automatic_counter(self):
