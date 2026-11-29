@@ -28,6 +28,17 @@ class LegacyPlanTests(unittest.TestCase):
         result=plan(self.session,self.works)
         self.assertTrue(result['ready']);self.assertEqual([],result['review'])
         self.assertEqual('4000',result['additional_costs'][0]['amount'])
+    def test_excluded_row_never_becomes_deal_cost_or_another_question(self):
+        for resolution in ('не учитывать','всякая всячина — начислить без сделки',
+                           'оставлено вопросом','выбрать позиции позже'):
+            session={'exceptions':[{'type':'amount','deal_id':'861','source':'Условная работа',
+                'amount':4000,'resolution':resolution}],
+                'report_lines':[{'deal_id':'861','source':'Условная работа','amount':4000}]}
+            result=plan(session,self.works)
+            self.assertEqual([],result['additional_costs'],resolution)
+            self.assertEqual([],result['matched'],resolution)
+            self.assertEqual([],result['review'],resolution)
+            self.assertEqual(1,len(result['separate_settlements']),resolution)
     def test_ambiguous_position_requires_mapping(self):
         self.works['861'].append({**self.works['861'][0],'id':4})
         self.assertFalse(plan(self.session,self.works)['ready'])
