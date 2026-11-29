@@ -79,7 +79,7 @@ def plan(session,works_by_deal):
             represented.add(key);continue
         # The exception is a review annotation of the same source material,
         # not a second work item. Preserve the explicit material decision above.
-        if item.get('type')=='material' and (deal,norm(item.get('source')),str(item.get('amount'))) in material_keys:
+        if (deal,norm(item.get('source')),str(item.get('amount'))) in material_keys:
             continue
         if item.get('type') in ('settlement','discrepancy') or not deal or item.get('bucket')=='Всякая всячина':
             separate.append(dict(item)); continue

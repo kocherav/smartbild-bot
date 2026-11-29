@@ -613,6 +613,8 @@ DEAL_INSTALLATION_KEYBOARD = {"keyboard": [
 ], "resize_keyboard": True}
 MANAGER_INSTALLATION_KEYBOARD = {"keyboard": [
     [{"text": "🧰 Отчёт монтажника"}, {"text": "📥 Монтажные отчёты"}],
+    [{"text": "📚 Утверждённые отчёты"}, {"text": "📊 Взаиморасчёты"}],
+    [{"text": "📈 Таблица выполнения"}],
     [{"text": "⬅️ Главное меню"}],
 ], "resize_keyboard": True}
 INSTALLER_OPEN_REPORT = "🧰 Открыть отчёт монтажника"
@@ -2513,6 +2515,42 @@ def build_installer_report_result(session):
     except Exception as exc:
         print(f"{LOG_PREFIX} installer report workbook failed: {exc}", file=sys.stderr)
         return {"ok": False, "error": "техническая ошибка формирования Excel"}
+
+
+def hydrate_installer_report_deals(session):
+    """Replace parser placeholders with authoritative deal-card context."""
+    deal_ids = sorted({
+        str(item.get("deal_id"))
+        for collection in (session.get("report_lines") or [], session.get("exceptions") or [], session.get("objects") or [])
+        for item in collection if item.get("deal_id")
+    })
+    if not deal_ids:
+        return {"ok": True, "session": session, "deals": []}
+    response = run_deal_browser({"action": "get_many", "deal_ids": deal_ids})
+    if not response.get("ok"):
+        return {"ok": False, "error": response.get("error") or "не удалось прочитать сделки"}
+    deals = {str(item.get("id")): item for item in response.get("deals") or []}
+    missing = [deal_id for deal_id in deal_ids if deal_id not in deals]
+    if missing:
+        return {"ok": False, "error": "не найдены сделки: " + ", ".join(missing)}
+    hydrated = copy.deepcopy(session)
+    placeholders = {"", "Объект не указан", "Объект из Excel", "Работы"}
+    for collection_name in ("report_lines", "exceptions", "objects"):
+        for item in hydrated.get(collection_name) or []:
+            deal = deals.get(str(item.get("deal_id") or ""))
+            if not deal:
+                continue
+            object_name = deal.get("address") or deal.get("description") or deal.get("name")
+            current = item.get("name") if collection_name == "objects" else item.get("object")
+            if str(current or "").strip() in placeholders:
+                item["name" if collection_name == "objects" else "object"] = object_name
+            item["deal_context"] = {
+                "name": deal.get("name"), "client": deal.get("client"),
+                "address": deal.get("address"), "description": deal.get("description"),
+                "contract_subject": deal.get("contract_subject"),
+            }
+    hydrated["deal_context"] = deals
+    return {"ok": True, "session": hydrated, "deals": list(deals.values())}
 
 
 def run_installer_settlements(spec):
@@ -6198,6 +6236,55 @@ def handle_deal_ui(token, chat_id, text, _background=False):
         update_deal_ui_state(chat_id, pending=None)
         send_message(token, chat_id, "Работа с отчётами и взаиморасчётами монтажника.", INSTALLER_MENU_KEYBOARD)
         return True
+    if value == "📚 Утверждённые отчёты":
+        reports = load_approved_installer_reports().get("reports") or []
+        if not reports:
+            send_message(token, chat_id, "Утверждённых отчётов пока нет.", MANAGER_INSTALLATION_KEYBOARD)
+            return True
+        rows = [[{"text": f"📄 Отчёт {item.get('date')}"}] for item in reports[:20]]
+        rows.append([{"text": "⬅️ Монтаж"}])
+        update_deal_ui_state(chat_id, pending="installer_approved_report_list")
+        summary = "\n".join(f"• {item.get('date')} — {money(item.get('amount'))}" for item in reports[:20])
+        send_message(
+            token, chat_id,
+            "Утверждённые отчёты монтажника:\n" + summary + "\n\nВыберите отчёт для расшифровки.",
+            {"keyboard": rows, "resize_keyboard": True},
+        )
+        return True
+    if state.get("pending") == "installer_approved_report_list" and value.startswith("📄 Отчёт "):
+        report_date = value.removeprefix("📄 Отчёт ")
+        report = next(
+            (item for item in load_approved_installer_reports().get("reports") or []
+             if item.get("date") == report_date),
+            None,
+        )
+        update_deal_ui_state(chat_id, pending=None)
+        if not report:
+            send_message(token, chat_id, "Отчёт не найден в архиве.", MANAGER_INSTALLATION_KEYBOARD)
+            return True
+        send_message(token, chat_id, approved_report_text(report), MANAGER_INSTALLATION_KEYBOARD)
+        excel_path = report.get("excel_path")
+        if excel_path and os.path.isfile(excel_path):
+            send_document(
+                token, chat_id, excel_path,
+                f"Утверждённый разобранный отчёт от {report_date}",
+                os.path.basename(excel_path),
+            )
+        else:
+            send_message(token, chat_id, "Excel этого старого отчёта не найден в архиве.", MANAGER_INSTALLATION_KEYBOARD)
+        return True
+    if value == "📈 Таблица выполнения":
+        update_deal_ui_state(chat_id, pending="current_execution_query", current_execution_candidates=None)
+        send_message(
+            token, chat_id,
+            "Укажите номер сделки, клиента, адрес или часть названия объекта. Например: 853.",
+            {"keyboard": [[{"text": "⬅️ Монтаж"}]], "resize_keyboard": True},
+        )
+        return True
+    if value == "⬅️ Монтаж":
+        update_deal_ui_state(chat_id, pending=None, current_execution_candidates=None)
+        send_message(token, chat_id, *installation_menu(chat_id))
+        return True
     if value == "📄 Загрузить отчёт":
         update_deal_ui_state(chat_id, pending="installer_report_file", installer_report=None)
         keyboard = {"keyboard": [[{"text": "❌ Отменить отчёт"}], [{"text": "⬅️ Главное меню"}]], "resize_keyboard": True}
@@ -6469,6 +6556,11 @@ def handle_deal_ui(token, chat_id, text, _background=False):
         if pending!=legacy_report_ui.PENDING_CONFIRM:
             legacy_report_ui.stage(sys.modules[__name__],token,chat_id,installer)
             return True
+        deal_context = hydrate_installer_report_deals(installer)
+        if not deal_context.get("ok"):
+            send_message(token, chat_id, "Приёмка не записана: не удалось подтвердить объекты сделок: " + str(deal_context.get("error")))
+            return True
+        installer = deal_context["session"]
         installer["approved"] = True
         installer["stage"] = "approved_draft"
         result = build_installer_report_result(installer)

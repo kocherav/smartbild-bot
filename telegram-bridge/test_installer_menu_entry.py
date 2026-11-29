@@ -39,6 +39,50 @@ class InstallerReportInMenu(unittest.TestCase):
     def test_no_pending_report_keeps_the_usual_menu(self):
         sent = self.run_ui('🧰 Монтаж', {})
         self.assertNotIn(bridge.INSTALLER_OPEN_REPORT, self.buttons(sent[0][1]))
+        self.assertIn('📚 Утверждённые отчёты', self.buttons(sent[0][1]))
+        self.assertIn('📊 Взаиморасчёты', self.buttons(sent[0][1]))
+        self.assertIn('📈 Таблица выполнения', self.buttons(sent[0][1]))
+
+    def test_manager_can_open_approved_report_archive_from_installation_menu(self):
+        reports = {'reports': [{'date': '20.11.2026', 'amount': 335300, 'deals': []}]}
+        with patch.object(bridge, 'load_approved_installer_reports', return_value=reports):
+            sent = self.run_ui('📚 Утверждённые отчёты', {})
+        self.assertIn('20.11.2026', sent[0][0])
+        self.assertIn('📄 Отчёт 20.11.2026', self.buttons(sent[0][1]))
+
+    def test_manager_can_open_approved_report_details(self):
+        report = {'date': '20.11.2026', 'amount': 335300, 'deals': [], 'excel_path': None}
+        sent = []
+        state = {'pending': 'installer_approved_report_list'}
+        with patch.object(bridge, 'MANAGER_CHAT_ID', '1'), \
+             patch.object(bridge, 'current_deal_ui_state', return_value=state), \
+             patch.object(bridge, 'load_approved_installer_reports', return_value={'reports': [report]}), \
+             patch.object(bridge, 'update_deal_ui_state'), \
+             patch.object(bridge, 'send_message', side_effect=lambda t, c, msg, kb=None, *a, **k: sent.append((msg, kb))):
+            self.assertTrue(bridge.handle_deal_ui('token', '1', '📄 Отчёт 20.11.2026'))
+        self.assertIn('20.11.2026', sent[0][0])
+        self.assertIn('Excel этого старого отчёта не найден', sent[1][0])
+
+    def test_manager_execution_button_requests_a_deal_and_preserves_back_route(self):
+        sent = []
+        with patch.object(bridge, 'current_deal_ui_state', return_value={}), \
+             patch.object(bridge, 'update_deal_ui_state') as update, \
+             patch.object(bridge, 'send_message', side_effect=lambda t, c, msg, kb=None, *a, **k: sent.append((msg, kb))):
+            self.assertTrue(bridge.handle_deal_ui('token', '1', '📈 Таблица выполнения'))
+        update.assert_called_once_with('1', pending='current_execution_query', current_execution_candidates=None)
+        self.assertIn('номер сделки', sent[0][0])
+        self.assertIn('⬅️ Монтаж', self.buttons(sent[0][1]))
+
+    def test_manager_direct_settlements_button_returns_registry(self):
+        sent = []
+        docs = []
+        with patch.object(bridge, 'current_deal_ui_state', return_value={}), \
+             patch.object(bridge, 'run_installer_settlements', return_value={'ok': True, 'path': '/tmp/settlements.xlsx'}), \
+             patch.object(bridge, 'send_document', side_effect=lambda *args, **kwargs: docs.append(args)), \
+             patch.object(bridge, 'send_message', side_effect=lambda t, c, msg, kb=None, *a, **k: sent.append((msg, kb))):
+            self.assertTrue(bridge.handle_deal_ui('token', '1', '📊 Взаиморасчёты'))
+        self.assertEqual('/tmp/settlements.xlsx', docs[0][2])
+        self.assertIn('всем утверждённым отчётам', sent[0][0])
 
     def test_open_button_without_a_report_answers_plainly(self):
         sent = self.run_ui(bridge.INSTALLER_OPEN_REPORT, {})
