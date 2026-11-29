@@ -23,7 +23,12 @@ def enrich(rows,accounts):
         ids=[]; evidence=[]
         existing=[x for x in prior if x.get('account')==r['account'] and x.get('date')=='.'.join(reversed(r['date'].split('-'))) and str(x.get('document_number'))==r['number'] and money(x.get('amount'))==r['amount_cents'] and str(x.get('counterparty_inn'))==r['inn'] and x.get('direction')==('income' if r['direction']=='in' else 'expense')]
         if len(existing)==1 and existing[0].get('status')=='assigned':
-            ids=[str(existing[0]['deal_id'])];evidence=['Ранее подтверждённое разнесение в банковском реестре']
+            # ``assigned`` also covers legitimate company-level postings (bank
+            # fees, taxes, transfers, etc.). Historical records of that kind
+            # have no deal_id and must not be presented as a deal assignment.
+            deal_id=existing[0].get('deal_id')
+            if deal_id not in (None, ''):
+                ids=[str(deal_id)];evidence=['Ранее подтверждённое разнесение в банковском реестре']
         if not ids and r['direction']=='out':
             # Match only invoice references, supplier INN and OUR purchasing company.
             from ledger import invoice_refs
