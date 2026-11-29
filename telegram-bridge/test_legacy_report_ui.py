@@ -63,6 +63,24 @@ class LegacyUITests(unittest.TestCase):
         self.assertTrue(result['ready']);self.assertEqual('1500',result['total'])
         self.assertEqual(['2','3'],[x['work_item_id'] for x in result['matched']])
 
+    def test_stage_auto_applies_complete_open_balance_without_question(self):
+        session={'report_lines':[{'source':'Монтаж света по таблице','amount':10100,'deal_id':'902'}]}
+        works=[{'id':278,'name':'Светильник','unit':'шт.','planned_qty':6,'accepted_qty':0,'rate':500,'active':1},{'id':279,'name':'Кабель','unit':'м','planned_qty':60,'accepted_qty':0,'rate':110,'active':1},{'id':280,'name':'Выключатель','unit':'шт.','planned_qty':1,'accepted_qty':0,'rate':500,'active':1}]
+        first={'review':[{'deal_id':'902','source_key':'line:0','amount':10100,'quantity':None,'unit':None}],'candidates_by_deal':{'902':works}}
+        second={'ready':True,'matched':[{'deal_id':'902','work_item_id':'278','name':'Светильник','quantity':'6','unit':'шт.','amount':'3000'}],'total':'10100','fingerprint':'hash'}
+        with tempfile.TemporaryDirectory() as tmp:
+            source=Path(tmp)/'report.pdf';source.write_bytes(b'fixture');session['source_path']=str(source)
+            app=Mock();app.run_installation_workflow.side_effect=[{'ok':True,'result':first},{'ok':True,'result':second}]
+            self.assertTrue(ui.stage(app,'token','manager',session))
+            applied=app.run_installation_workflow.call_args_list[1].args[0]['session']['report_lines'][0]['work_allocations']
+            self.assertEqual(10100,sum(x['amount'] for x in applied))
+            self.assertEqual(ui.PENDING_CONFIRM,app.update_deal_ui_state.call_args.kwargs['pending'])
+
+    def test_full_balance_does_not_guess_partial_or_explicit_line(self):
+        works=[{'id':1,'name':'A','unit':'шт.','planned_qty':2,'accepted_qty':0,'rate':500,'active':1}]
+        self.assertIsNone(ui.full_balance_allocations({'amount':500,'quantity':None,'unit':None},works))
+        self.assertIsNone(ui.full_balance_allocations({'amount':1000,'quantity':2,'unit':'шт.'},works))
+
     def test_stage_only_previews_never_accepts(self):
         with tempfile.TemporaryDirectory() as tmp:
             source=Path(tmp)/'report.pdf'; source.write_bytes(b'fixture')

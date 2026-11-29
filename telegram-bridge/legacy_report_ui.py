@@ -42,6 +42,12 @@ def stage(bridge,token,chat_id,session):
         return False
     if preview.get('review'):
         row=preview['review'][0]; works=(preview.get('candidates_by_deal') or {}).get(row['deal_id']) or []
+        full=full_balance_allocations(row,works)
+        if full is not None:
+            updated=copy.deepcopy(session);target,_=source_target(updated,row)
+            target.pop('extra_cost_confirmed',None);target.pop('work_item_id',None)
+            target['work_allocations']=full
+            return stage(bridge,token,chat_id,updated)
         bridge.update_deal_ui_state(chat_id,pending=PENDING_MAP,installer_report=session,installer_bundle_preview=preview)
         choices='\n'.join(f"ID {w['id']} — {w['name']}, {w.get('unit')}; остаток {remaining_qty(w):g}; плановая расценка {bridge.money(w['rate'])}" for w in works if available(w))
         text=(f"Сборный отчёт: нужно сопоставить строку со сделкой №{row['deal_id']}.\n"
@@ -156,6 +162,17 @@ def auto_allocations(row,works):
         raise ValueError(f'Точную сумму из незакрытых объёмов подобрать нельзя. Доступно по целым единицам: {maximum/100:,.2f} ₽')
     return [{'work_item_id':str(work['id']),'quantity':qty,'unit':work.get('unit'),
              'amount':amount/100,'name':work.get('name')} for work,qty,amount in states[target]]
+
+def full_balance_allocations(row,works):
+    if row.get('quantity') is not None and row.get('unit') is not None:return None
+    target=int(round(float(row.get('amount') or 0)*100));allocations=[];total=0
+    for work in works:
+        if not available(work):continue
+        qty=remaining_qty(work);amount=int(round(qty*float(work['rate'])*100))
+        if amount<=0:continue
+        total+=amount
+        allocations.append({'work_item_id':str(work['id']),'quantity':qty,'unit':work.get('unit'),'amount':amount/100,'name':work.get('name')})
+    return allocations if allocations and total==target else None
 
 def source_target(session,row):
     parts=row['source_key'].split(':')
