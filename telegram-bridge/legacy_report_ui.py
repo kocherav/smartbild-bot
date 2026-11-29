@@ -77,7 +77,9 @@ def stage(bridge,token,chat_id,session):
     payable=session.get('payable_amount') if session.get('payable_amount') is not None else session.get('net_total')
     material_lines='\n'.join(f"• Материалы, №{r['deal_id']}: {r.get('source')} — {r['amount']} ₽ ({'добавить себестоимость' if r['cost_decision']=='additional' else 'себестоимость уже учтена'})" for r in preview.get('materials') or [])
     material_lines+='\n'+'\n'.join(f"• Отдельная затрата, №{r['deal_id']}: {r['name']} — {r['amount']} ₽ (без закрытия работ)" for r in preview.get('additional_costs') or [])
-    bridge.send_message(token,chat_id,f"Проверьте единое распределение сборного отчёта:\n{rows}\n\n"
+    report_date=session.get('report_date') or session.get('report') or 'без даты'
+    bridge.send_message(token,chat_id,f"Отчёт за {report_date} готов: все вопросы закрыты. Проверьте и нажмите «{CONFIRM}» — бот запишет работы в сделки, начисление и удержание.\n\n"
+        f"Проверьте единое распределение сборного отчёта:\n{rows}\n\n"
         f"Начисление за сопоставленные работы: {preview['total']} ₽.\n{material_lines}\nОтдельных расчётных/нераспределённых строк: {separate}. "
         f"Они сохраняются в разборе и не прибавляются к объёму работ.\n{separate_lines}\nИтог взаиморасчётов исходного разбора: {payable} ₽. "
         "Он учитывается отдельно от объёма принятых работ. Исторические отчёты не меняются.\nПодтвердить?",

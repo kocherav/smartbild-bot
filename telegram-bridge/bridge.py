@@ -617,6 +617,18 @@ MANAGER_INSTALLATION_KEYBOARD = {"keyboard": [
 ], "resize_keyboard": True}
 INSTALLER_OPEN_REPORT = "🧰 Открыть отчёт монтажника"
 
+def is_current_installer_confirmation(msg, state):
+    """A Telegram reply-keyboard press is text, not a callback.
+
+    Accept only the exact report confirmation bound to a complete current preview;
+    dictated or arbitrary confirmation-like text remains blocked by the global guard.
+    """
+    preview=state.get('installer_bundle_preview') or {}
+    return (not msg.get('_voice') and msg.get('text')==legacy_report_ui.CONFIRM
+            and state.get('pending')==legacy_report_ui.PENDING_CONFIRM
+            and isinstance(state.get('installer_report'),dict) and preview.get('ready') is True
+            and bool(preview.get('fingerprint')) and bool(state.get('installer_bundle_digest')))
+
 
 def installation_menu(chat_id):
     """Owner 23.11: the installer's report waiting for approval must be reachable from the
@@ -13336,7 +13348,9 @@ def main():
                 continue
             UI_CONTEXT.confirmed_control = bool(msg.get('_workflow_callback'))
             WorkflowStore(WORKFLOW_DB_FILE).invalidate_views(chat_id)
-            if not msg.get('_workflow_callback') and str(msg.get('text') or '').startswith('✅ '):
+            current_confirmation_state=current_deal_ui_state(chat_id)
+            if (not msg.get('_workflow_callback') and str(msg.get('text') or '').startswith('✅ ')
+                    and not is_current_installer_confirmation(msg,current_confirmation_state)):
                 send_message(token, chat_id, 'Для подтверждения нажмите актуальную кнопку под сообщением бота. Старое текстовое подтверждение не применено.', home_keyboard(chat_id))
                 continue
 

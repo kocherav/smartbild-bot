@@ -86,9 +86,10 @@ class LegacyUITests(unittest.TestCase):
             source=Path(tmp)/'report.pdf'; source.write_bytes(b'fixture')
             app=Mock(); app.run_installation_workflow.return_value={'ok':True,'result':{'ready':True,'matched':[
                 {'deal_id':'1','work_item_id':'5','name':'Work','quantity':'2','unit':'м','amount':'200'}], 'total':'200','fingerprint':'hash'}}
-            self.assertTrue(ui.stage(app,'token','manager',{'source_path':str(source)}))
+            self.assertTrue(ui.stage(app,'token','manager',{'source_path':str(source),'report_date':'20.11.2026'}))
             self.assertEqual(['preview_legacy_report'],[c.args[0]['action'] for c in app.run_installation_workflow.call_args_list])
             self.assertEqual(ui.PENDING_CONFIRM,app.update_deal_ui_state.call_args.kwargs['pending'])
+            self.assertTrue(app.send_message.call_args.args[2].startswith('Отчёт за 20.11.2026 готов: все вопросы закрыты.'))
 
     def test_old_approve_button_prepares_new_review_without_accrual(self):
         with tempfile.TemporaryDirectory() as tmp:

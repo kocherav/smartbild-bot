@@ -21,13 +21,17 @@ def number(value):
     if not result.is_finite() or result<0: raise ValueError('Отрицательное или неконечное значение')
     return result
 
+def excluded_resolution(value):
+    text=str(value or '').casefold().strip()
+    return text.startswith(('не учитывать','всякая всячина','оставлено вопросом','выбрать позиции позже'))
+
 def plan(session,works_by_deal):
     matched=[]; review=[]; sources=[]; represented=set()
-    # «Не учитывать», «всякая всячина» and open questions never become a deal's work cost.
-    skip=('не учитывать','всякая всячина','оставлено вопросом','выбрать позиции позже')
+    excluded={(str(item.get('deal_id') or ''),norm(item.get('source')))
+              for item in session.get('exceptions') or [] if excluded_resolution(item.get('resolution'))}
     resolved={(str(item.get('deal_id') or ''),norm(item.get('source'))):item.get('resolution')
               for item in session.get('exceptions') or [] if item.get('resolution')
-              and not str(item.get('resolution')).casefold().startswith(skip)}
+              and not excluded_resolution(item.get('resolution'))}
     for table_index,table in enumerate(session.get('exceptions') or []):
         if table.get('type')!='table' or not table.get('table_rows'): continue
         deal=str(table.get('deal_id') or '')
@@ -43,6 +47,9 @@ def plan(session,works_by_deal):
     separate=[]; line_keys=set(); material_keys=set(); cost_review=[]; materials=[]
     for index,row in enumerate(session.get('report_lines') or []):
         deal=str(row.get('deal_id') or '')
+        if (deal,norm(row.get('source'))) in excluded:
+            represented.add((deal,norm(row.get('source'))))
+            separate.append({**row,'resolution':'не учитывать'});continue
         if row.get('kind')=='Материал':
             material_keys.add((deal,norm(row.get('source')),str(row.get('amount'))))
             material={**row,'deal_id':deal,'source_key':f'line:{index}'}
@@ -66,6 +73,10 @@ def plan(session,works_by_deal):
     for index,item in enumerate(session.get('exceptions') or []):
         if item.get('type')=='table': continue
         deal=str(item.get('deal_id') or '')
+        if excluded_resolution(item.get('resolution')):
+            key=(deal,norm(item.get('source')))
+            if key not in represented:separate.append(dict(item))
+            represented.add(key);continue
         # The exception is a review annotation of the same source material,
         # not a second work item. Preserve the explicit material decision above.
         if item.get('type')=='material' and (deal,norm(item.get('source')),str(item.get('amount'))) in material_keys:

@@ -6,6 +6,19 @@ import bridge
 
 
 class InstallerReportInMenu(unittest.TestCase):
+    def test_reply_keyboard_confirmation_is_current_only_for_complete_bound_preview(self):
+        state={'pending':bridge.legacy_report_ui.PENDING_CONFIRM,'installer_report':{},
+               'installer_bundle_preview':{'ready':True,'fingerprint':'plan'},
+               'installer_bundle_digest':'source'}
+        self.assertTrue(bridge.is_current_installer_confirmation(
+            {'text':bridge.legacy_report_ui.CONFIRM},state))
+        self.assertFalse(bridge.is_current_installer_confirmation(
+            {'text':bridge.legacy_report_ui.CONFIRM,'_voice':True},state))
+        for key in ('installer_bundle_digest','installer_bundle_preview','installer_report'):
+            changed=dict(state);changed.pop(key)
+            self.assertFalse(bridge.is_current_installer_confirmation(
+                {'text':bridge.legacy_report_ui.CONFIRM},changed),key)
+
     def run_ui(self, text, state, background=False):
         sent = []
         with patch.object(bridge, 'MANAGER_CHAT_ID', '1'), \
@@ -31,10 +44,24 @@ class InstallerReportInMenu(unittest.TestCase):
         sent = self.run_ui(bridge.INSTALLER_OPEN_REPORT, {})
         self.assertEqual('Отчётов монтажника на утверждении нет.', sent[0][0])
 
-    def test_open_button_with_a_report_opens_it(self):
-        # A report with open questions opens on the review screen; a fully resolved one goes straight to the
-        # final preview with the single «✅ Утвердить черновик» (TASK-20261129-01).
-        report = {'report_date': '20.11.2026', 'exceptions': [{'type': 'deal', 'object': 'Условный объект', 'source': 'Условная работа', 'reason': 'не выбрана сделка'}]}
+    def test_open_resolved_report_stages_the_one_button_preview(self):
+        report = {'report_date': '20.11.2026', 'exceptions': []}
+        with patch.object(bridge.legacy_report_ui, 'stage', return_value=True) as stage:
+            sent = self.run_ui(bridge.INSTALLER_OPEN_REPORT, {'incoming_installer_report': report})
+        self.assertEqual([], sent)
+        stage.assert_called_once()
+        self.assertIs(report, stage.call_args.args[3])
+
+    def test_open_unresolved_report_keeps_exception_review(self):
+        report = {
+            'report_date': '20.11.2026',
+            'exceptions': [{
+                'object': 'сделка №1',
+                'source': 'неразобранная строка',
+                'reason': 'нужно решение',
+                'resolution': None,
+            }],
+        }
         sent = self.run_ui(bridge.INSTALLER_OPEN_REPORT, {'incoming_installer_report': report})
         self.assertIs(bridge.INSTALLER_REPORT_REVIEW_KEYBOARD, sent[0][1])
 
