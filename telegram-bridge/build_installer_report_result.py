@@ -80,7 +80,9 @@ def add_deal_sheet(wb, item, name):
 
 def add_execution_sheet(wb, deal_id, rows, table_items, name, report_date):
     ws = wb.create_sheet(name)
-    ws["A1"] = f"ВЫПОЛНЕНИЕ ПО СДЕЛКЕ №{deal_id} — ОТЧЁТ ОТ {report_date}"
+    context = (rows[0].get("deal_context") if rows else None) or {}
+    identity = " · ".join(value for value in (context.get("client"), context.get("address"), context.get("description")) if value)
+    ws["A1"] = f"ВЫПОЛНЕНИЕ ПО СДЕЛКЕ №{deal_id} — {identity} — ОТЧЁТ ОТ {report_date}"
     ws.merge_cells("A1:I1")
     ws["A1"].fill = PatternFill("solid", fgColor=NAVY)
     ws["A1"].font = Font(color=WHITE, bold=True, size=14)
@@ -225,11 +227,14 @@ def build(session):
     for deal_id in sorted(rows_by_deal, key=lambda value: int(value) if value.isdigit() else value):
         deal_book = Workbook()
         deal_book.remove(deal_book.active)
-        descriptor = {"deal_id": deal_id, "object": object_names.get(deal_id) or (rows_by_deal[deal_id][0].get("object") if rows_by_deal[deal_id] else "Работы")}
+        context = (session.get("deal_context") or {}).get(deal_id) or {}
+        descriptor = {"deal_id": deal_id, "client_short": context.get("client"), "object": object_names.get(deal_id) or context.get("address") or context.get("description") or (rows_by_deal[deal_id][0].get("object") if rows_by_deal[deal_id] else "Работы")}
         sheet_name = deal_sheet_name(descriptor, set())
         add_execution_sheet(deal_book, deal_id, rows_by_deal[deal_id], table_items_by_deal.get(deal_id, []), sheet_name, session.get("report_date") or session.get("report"))
         deal_dir = tempfile.mkdtemp(prefix=f"installer-report-deal-{deal_id}-")
-        deal_path = os.path.join(deal_dir, f"Выполнение - {session.get('report_date') or session.get('report')}.xlsx")
+        suffix = str(session.get("result_filename_suffix") or "").strip()
+        suffix = f" - {suffix}" if suffix else ""
+        deal_path = os.path.join(deal_dir, f"Выполнение - {session.get('report_date') or session.get('report')}{suffix}.xlsx")
         deal_book.save(deal_path)
         deal_files.append({"deal_id": deal_id, "path": deal_path, "filename": os.path.basename(deal_path), "sheet": sheet_name})
     return path, deal_files

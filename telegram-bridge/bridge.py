@@ -2515,6 +2515,42 @@ def build_installer_report_result(session):
         return {"ok": False, "error": "техническая ошибка формирования Excel"}
 
 
+def hydrate_installer_report_deals(session):
+    """Replace parser placeholders with authoritative deal-card context."""
+    deal_ids = sorted({
+        str(item.get("deal_id"))
+        for collection in (session.get("report_lines") or [], session.get("exceptions") or [], session.get("objects") or [])
+        for item in collection if item.get("deal_id")
+    })
+    if not deal_ids:
+        return {"ok": True, "session": session, "deals": []}
+    response = run_deal_browser({"action": "get_many", "deal_ids": deal_ids})
+    if not response.get("ok"):
+        return {"ok": False, "error": response.get("error") or "не удалось прочитать сделки"}
+    deals = {str(item.get("id")): item for item in response.get("deals") or []}
+    missing = [deal_id for deal_id in deal_ids if deal_id not in deals]
+    if missing:
+        return {"ok": False, "error": "не найдены сделки: " + ", ".join(missing)}
+    hydrated = copy.deepcopy(session)
+    placeholders = {"", "Объект не указан", "Объект из Excel", "Работы"}
+    for collection_name in ("report_lines", "exceptions", "objects"):
+        for item in hydrated.get(collection_name) or []:
+            deal = deals.get(str(item.get("deal_id") or ""))
+            if not deal:
+                continue
+            object_name = deal.get("address") or deal.get("description") or deal.get("name")
+            current = item.get("name") if collection_name == "objects" else item.get("object")
+            if str(current or "").strip() in placeholders:
+                item["name" if collection_name == "objects" else "object"] = object_name
+            item["deal_context"] = {
+                "name": deal.get("name"), "client": deal.get("client"),
+                "address": deal.get("address"), "description": deal.get("description"),
+                "contract_subject": deal.get("contract_subject"),
+            }
+    hydrated["deal_context"] = deals
+    return {"ok": True, "session": hydrated, "deals": list(deals.values())}
+
+
 def run_installer_settlements(spec):
     try:
         result = subprocess.run(
@@ -6469,6 +6505,11 @@ def handle_deal_ui(token, chat_id, text, _background=False):
         if pending!=legacy_report_ui.PENDING_CONFIRM:
             legacy_report_ui.stage(sys.modules[__name__],token,chat_id,installer)
             return True
+        deal_context = hydrate_installer_report_deals(installer)
+        if not deal_context.get("ok"):
+            send_message(token, chat_id, "Приёмка не записана: не удалось подтвердить объекты сделок: " + str(deal_context.get("error")))
+            return True
+        installer = deal_context["session"]
         installer["approved"] = True
         installer["stage"] = "approved_draft"
         result = build_installer_report_result(installer)

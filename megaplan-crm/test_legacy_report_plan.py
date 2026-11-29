@@ -76,6 +76,12 @@ class LegacyPlanTests(unittest.TestCase):
         self.session['report_lines'][-1].pop('cost_confirmed')
         result=plan(self.session,self.works)
         self.assertEqual(1,len(result['cost_review']));self.assertEqual([],result['review'])
+    def test_material_exception_with_generic_type_is_not_duplicated(self):
+        self.session['report_lines'].append({'kind':'Материал','deal_id':'861','source':'Материал-15.000','amount':15000,'cost_decision':'additional','cost_confirmed':True})
+        self.session['exceptions'].append({'type':'deal','deal_id':'861','source':'Материал-15.000','amount':15000,'resolution':'сделка №861'})
+        result=plan(self.session,self.works)
+        self.assertTrue(result['ready']);self.assertEqual(1,len(result['materials']))
+        self.assertEqual([],result['additional_costs'])
     def test_explicit_miscellaneous_stays_separate(self):
         self.session['exceptions'].append({'type':'amount','deal_id':'861','source':'Дополнительные работы','amount':300,'bucket':'Всякая всячина'})
         result=plan(self.session,self.works)
