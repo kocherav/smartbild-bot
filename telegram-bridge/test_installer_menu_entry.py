@@ -6,6 +6,19 @@ import bridge
 
 
 class InstallerReportInMenu(unittest.TestCase):
+    def test_reply_keyboard_confirmation_is_current_only_for_complete_bound_preview(self):
+        state={'pending':bridge.legacy_report_ui.PENDING_CONFIRM,'installer_report':{},
+               'installer_bundle_preview':{'ready':True,'fingerprint':'plan'},
+               'installer_bundle_digest':'source'}
+        self.assertTrue(bridge.is_current_installer_confirmation(
+            {'text':bridge.legacy_report_ui.CONFIRM},state))
+        self.assertFalse(bridge.is_current_installer_confirmation(
+            {'text':bridge.legacy_report_ui.CONFIRM,'_voice':True},state))
+        for key in ('installer_bundle_digest','installer_bundle_preview','installer_report'):
+            changed=dict(state);changed.pop(key)
+            self.assertFalse(bridge.is_current_installer_confirmation(
+                {'text':bridge.legacy_report_ui.CONFIRM},changed),key)
+
     def run_ui(self, text, state, background=False):
         sent = []
         with patch.object(bridge, 'MANAGER_CHAT_ID', '1'), \
