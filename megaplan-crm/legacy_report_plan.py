@@ -23,6 +23,8 @@ def number(value):
 
 def plan(session,works_by_deal):
     matched=[]; review=[]; sources=[]; represented=set()
+    resolved={(str(item.get('deal_id') or ''),norm(item.get('source'))):item.get('resolution')
+              for item in session.get('exceptions') or [] if item.get('resolution')}
     for table_index,table in enumerate(session.get('exceptions') or []):
         if table.get('type')!='table' or not table.get('table_rows'): continue
         deal=str(table.get('deal_id') or '')
@@ -56,6 +58,7 @@ def plan(session,works_by_deal):
         line_keys.add((deal,norm(row.get('source'))))
         sources.append({'deal_id':deal,'source_key':f'line:{index}','name':row.get('source'),
             'unit':row.get('unit'),'quantity':row.get('qty'),'amount':row.get('amount'),
+            'resolution':resolved.get((deal,norm(row.get('source')))),
             'extra_cost_confirmed':row.get('extra_cost_confirmed',False),'work_item_id':row.get('work_item_id'),'manual_amount_confirmed':row.get('manual_amount_confirmed',False),'work_allocations':row.get('work_allocations')})
     for index,item in enumerate(session.get('exceptions') or []):
         if item.get('type')=='table': continue
@@ -69,6 +72,7 @@ def plan(session,works_by_deal):
         if (deal,norm(item.get('source'))) in line_keys or (deal,norm(item.get('source'))) in represented: continue
         sources.append({'deal_id':deal,'source_key':f'exception:{index}','name':item.get('source'),
             'unit':item.get('unit'),'quantity':item.get('qty'),'amount':item.get('amount'),
+            'resolution':item.get('resolution'),
             'extra_cost_confirmed':item.get('extra_cost_confirmed',False),'work_item_id':item.get('work_item_id'),'manual_amount_confirmed':item.get('manual_amount_confirmed',False),'work_allocations':item.get('work_allocations')})
     expanded=[]
     for row in sources:
@@ -80,7 +84,9 @@ def plan(session,works_by_deal):
     used={}; additional=[]
     for row in expanded:
         try:
-            if row.get('extra_cost_confirmed') is True:
+            amount_only_resolved=(row.get('resolution') and row.get('amount') is not None
+                                  and row.get('quantity') is None and row.get('deal_id'))
+            if row.get('extra_cost_confirmed') is True or amount_only_resolved:
                 amount=number(row['amount'])
                 if amount<=0 or row['deal_id'] not in works_by_deal:raise ValueError('Нужны положительная сумма и подготовленная сделка')
                 additional.append({**row,'amount':str(amount)});continue
