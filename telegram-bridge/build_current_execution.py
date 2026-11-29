@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import shutil
 import sys
 from datetime import datetime
 
@@ -15,6 +16,7 @@ from build_cumulative_deal_execution import build as build_table_cumulative
 BASE = os.path.dirname(os.path.abspath(__file__))
 ARCHIVE = os.path.join(BASE, "installer_approved_reports.json")
 OUT = os.path.join(BASE, "generated_reports")
+INSTALLATION_WORKBOOK_DIR = os.path.join(os.path.dirname(BASE), "megaplan-crm", "installation_files")
 NAVY, WHITE, GREEN = "102733", "FFFFFF", "E2F0D9"
 
 
@@ -63,7 +65,8 @@ def build(spec):
     deal_id = str(spec["deal_id"])
     client = spec.get("client") or "Клиент"
     essence = spec.get("essence") or "Выполнение работ"
-    data = json.load(open(ARCHIVE, encoding="utf-8"))
+    with open(ARCHIVE, encoding="utf-8") as source:
+        data = json.load(source)
     reports = [report for report in data.get("reports") or [] if any(str(deal.get("deal_id")) == deal_id for deal in report.get("deals") or [])]
     if not reports:
         raise ValueError("по этой сделке пока нет утверждённых отчётов монтажника")
@@ -78,7 +81,15 @@ def build(spec):
     os.makedirs(OUT, exist_ok=True)
     filename = safe(f"Накопительное выполнение - №{deal_id} - {client} - {essence}") + ".xlsx"
     path = os.path.join(OUT, filename)
-    if table_path:
+    canonical_path = os.path.join(INSTALLATION_WORKBOOK_DIR, f"Монтажная ведомость - сделка {deal_id}.xlsx")
+    if os.path.isfile(canonical_path):
+        shutil.copy2(canonical_path, path)
+        wb = load_workbook(path)
+        ws = wb.active
+        ws.title = safe(f"{deal_id} {client} {essence}", 31) or f"Сделка {deal_id}"
+        ws["A1"] = f"НАКОПИТЕЛЬНОЕ ВЫПОЛНЕНИЕ — №{deal_id} — {client} — {essence}"
+        wb.save(path)
+    elif table_path:
         try:
             build_table_cumulative(deal_id, table_path, path)
             wb = load_workbook(path)
