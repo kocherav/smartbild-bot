@@ -613,6 +613,8 @@ DEAL_INSTALLATION_KEYBOARD = {"keyboard": [
 ], "resize_keyboard": True}
 MANAGER_INSTALLATION_KEYBOARD = {"keyboard": [
     [{"text": "🧰 Отчёт монтажника"}, {"text": "📥 Монтажные отчёты"}],
+    [{"text": "📚 Утверждённые отчёты"}, {"text": "📊 Взаиморасчёты"}],
+    [{"text": "📈 Таблица выполнения"}],
     [{"text": "⬅️ Главное меню"}],
 ], "resize_keyboard": True}
 INSTALLER_OPEN_REPORT = "🧰 Открыть отчёт монтажника"
@@ -6233,6 +6235,55 @@ def handle_deal_ui(token, chat_id, text, _background=False):
     if value == "🧰 Отчёт монтажника":
         update_deal_ui_state(chat_id, pending=None)
         send_message(token, chat_id, "Работа с отчётами и взаиморасчётами монтажника.", INSTALLER_MENU_KEYBOARD)
+        return True
+    if value == "📚 Утверждённые отчёты":
+        reports = load_approved_installer_reports().get("reports") or []
+        if not reports:
+            send_message(token, chat_id, "Утверждённых отчётов пока нет.", MANAGER_INSTALLATION_KEYBOARD)
+            return True
+        rows = [[{"text": f"📄 Отчёт {item.get('date')}"}] for item in reports[:20]]
+        rows.append([{"text": "⬅️ Монтаж"}])
+        update_deal_ui_state(chat_id, pending="installer_approved_report_list")
+        summary = "\n".join(f"• {item.get('date')} — {money(item.get('amount'))}" for item in reports[:20])
+        send_message(
+            token, chat_id,
+            "Утверждённые отчёты монтажника:\n" + summary + "\n\nВыберите отчёт для расшифровки.",
+            {"keyboard": rows, "resize_keyboard": True},
+        )
+        return True
+    if state.get("pending") == "installer_approved_report_list" and value.startswith("📄 Отчёт "):
+        report_date = value.removeprefix("📄 Отчёт ")
+        report = next(
+            (item for item in load_approved_installer_reports().get("reports") or []
+             if item.get("date") == report_date),
+            None,
+        )
+        update_deal_ui_state(chat_id, pending=None)
+        if not report:
+            send_message(token, chat_id, "Отчёт не найден в архиве.", MANAGER_INSTALLATION_KEYBOARD)
+            return True
+        send_message(token, chat_id, approved_report_text(report), MANAGER_INSTALLATION_KEYBOARD)
+        excel_path = report.get("excel_path")
+        if excel_path and os.path.isfile(excel_path):
+            send_document(
+                token, chat_id, excel_path,
+                f"Утверждённый разобранный отчёт от {report_date}",
+                os.path.basename(excel_path),
+            )
+        else:
+            send_message(token, chat_id, "Excel этого старого отчёта не найден в архиве.", MANAGER_INSTALLATION_KEYBOARD)
+        return True
+    if value == "📈 Таблица выполнения":
+        update_deal_ui_state(chat_id, pending="current_execution_query", current_execution_candidates=None)
+        send_message(
+            token, chat_id,
+            "Укажите номер сделки, клиента, адрес или часть названия объекта. Например: 853.",
+            {"keyboard": [[{"text": "⬅️ Монтаж"}]], "resize_keyboard": True},
+        )
+        return True
+    if value == "⬅️ Монтаж":
+        update_deal_ui_state(chat_id, pending=None, current_execution_candidates=None)
+        send_message(token, chat_id, *installation_menu(chat_id))
         return True
     if value == "📄 Загрузить отчёт":
         update_deal_ui_state(chat_id, pending="installer_report_file", installer_report=None)
