@@ -13,6 +13,10 @@ from openpyxl.utils import get_column_letter
 NAVY, WHITE, BLUE, GREEN, YELLOW, RED = "102733", "FFFFFF", "D9EAF7", "E2F0D9", "FFF2CC", "F4CCCC"
 
 
+def plain(value):
+    return " ".join(re.sub(r"<[^>]+>", " ", str(value or "")).split())
+
+
 def header(ws, row, values):
     for col, value in enumerate(values, 1):
         cell = ws.cell(row, col, value)
@@ -81,7 +85,7 @@ def add_deal_sheet(wb, item, name):
 def add_execution_sheet(wb, deal_id, rows, table_items, name, report_date):
     ws = wb.create_sheet(name)
     context = (rows[0].get("deal_context") if rows else None) or {}
-    identity = " · ".join(value for value in (context.get("client"), context.get("address"), context.get("description")) if value)
+    identity = " · ".join(plain(value) for value in (context.get("client"), context.get("address"), context.get("description")) if plain(value))
     ws["A1"] = f"ВЫПОЛНЕНИЕ ПО СДЕЛКЕ №{deal_id} — {identity} — ОТЧЁТ ОТ {report_date}"
     ws.merge_cells("A1:I1")
     ws["A1"].fill = PatternFill("solid", fgColor=NAVY)

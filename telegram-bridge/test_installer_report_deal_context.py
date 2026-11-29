@@ -16,7 +16,7 @@ class InstallerReportDealContextTests(unittest.TestCase):
             'exceptions': [],
         }
         deal = {'id': '902', 'name': '1.902-2710/2026', 'client': 'Автосалон JetCar',
-                'address': 'г. Москва, ул. Подвойского, 6-й этаж', 'description': 'Монтаж светильников'}
+                'address': 'г. Москва, ул. Подвойского, 6-й этаж', 'description': '<p>Монтаж светильников</p>'}
         with patch.object(bridge, 'run_deal_browser', return_value={'ok': True, 'deals': [deal]}):
             hydrated = bridge.hydrate_installer_report_deals(copy.deepcopy(session))
         self.assertTrue(hydrated['ok'])
@@ -25,6 +25,7 @@ class InstallerReportDealContextTests(unittest.TestCase):
         workbook = load_workbook(files[0]['path'], read_only=True, data_only=False)
         sheet = workbook[workbook.sheetnames[0]]
         self.assertIn(deal['address'], sheet['A1'].value)
+        self.assertNotIn('<p>', sheet['A1'].value)
         self.assertEqual(deal['address'], sheet['B4'].value)
         values = ' '.join(str(cell.value or '') for row in sheet.iter_rows() for cell in row)
         self.assertNotIn('Объект не указан', values)
