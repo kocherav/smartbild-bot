@@ -2970,7 +2970,10 @@ def send_installer_exception(token, chat_id, session):
     session["exception_index"] = index
     update_deal_ui_state(chat_id, installer_report=session, pending="installer_report_exception")
     if index >= len(exceptions):
-        send_message(token, chat_id, "Все исключения просмотрены.\n\n" + installer_review_text(session), installer_review_keyboard(chat_id))
+        if str(chat_id) not in INSTALLER_CHAT_IDS:
+            legacy_report_ui.stage(sys.modules[__name__],token,chat_id,session)
+        else:
+            send_message(token, chat_id, "Все исключения просмотрены.\n\n" + installer_review_text(session), installer_review_keyboard(chat_id))
         return
     item = exceptions[index]
     if item.get("type") == "recognition":
@@ -6140,7 +6143,9 @@ def handle_deal_ui(token, chat_id, text, _background=False):
             installer_report=incoming,
             incoming_installer_report=None,
         )
-        send_message(token, chat_id, installer_review_text(incoming), INSTALLER_REPORT_REVIEW_KEYBOARD)
+        unresolved=[item for item in incoming.get('exceptions') or [] if not item.get('resolution') or item.get('resolution')=='оставлено вопросом']
+        if unresolved:send_message(token, chat_id, installer_review_text(incoming), INSTALLER_REPORT_REVIEW_KEYBOARD)
+        else:legacy_report_ui.stage(sys.modules[__name__],token,chat_id,incoming)
         return True
     if value == INSTALLER_OPEN_REPORT and not state.get("incoming_installer_report"):
         send_message(token, chat_id, "Отчётов монтажника на утверждении нет.", MANAGER_INSTALLATION_KEYBOARD)
@@ -6449,7 +6454,7 @@ def handle_deal_ui(token, chat_id, text, _background=False):
         if unresolved:
             send_message(token, chat_id, f"Черновик пока не утверждён: осталось вопросов — {len(unresolved)}.", INSTALLER_REPORT_REVIEW_KEYBOARD)
             return True
-        if value!=legacy_report_ui.CONFIRM:
+        if pending!=legacy_report_ui.PENDING_CONFIRM:
             legacy_report_ui.stage(sys.modules[__name__],token,chat_id,installer)
             return True
         installer["approved"] = True
@@ -6486,7 +6491,13 @@ def handle_deal_ui(token, chat_id, text, _background=False):
         except OSError as exc:
             print(f"{LOG_PREFIX} installer table archive mark failed: {exc}", file=sys.stderr)
         installer["generated_deal_files"] = result.get("deal_files") or []
-        update_deal_ui_state(chat_id, pending="installer_report_upload", installer_report=installer)
+        upload_results=[]
+        for item in installer["generated_deal_files"]:
+            upload_results.append((item,run_deal_browser({"action":"upload_execution_file","deal_id":item["deal_id"],"path":item["path"]})))
+        failed=[(item,response) for item,response in upload_results if not response.get('ok')]
+        installer['uploaded_to_deals']=not failed
+        installer['upload_receipts']=[response for _item,response in upload_results if response.get('ok')]
+        update_deal_ui_state(chat_id,pending="installer_report_upload" if failed else None,installer_report=installer)
         submitter_chat_id = str(installer.get("submitted_by_chat_id") or "")
         if submitter_chat_id and submitter_chat_id != str(chat_id):
             notify_installers(
@@ -6498,10 +6509,15 @@ def handle_deal_ui(token, chat_id, text, _background=False):
             summary='Работы по сделкам приняты; актуальные ведомости и экономика поставлены в очередь обновления.'
         else:
             summary='Подтверждённые отдельные расчёты сохранены для сводного реестра. Монтажные объёмы сделок не изменялись.'
-        send_message(token, chat_id, 'Сборный отчёт принят. '+summary+' Прикрепление исходного разбора — отдельный шаг.')
+        ledger_summary=(accrual.get('result') or {}).get('summary') or {}
+        balance_text=(f" На дату отчёта: начислено {money(ledger_summary.get('accrued'))}, удержано {money(ledger_summary.get('withheld'))}, "
+                      f"выплачено {money(ledger_summary.get('paid'))}, остаток {money(ledger_summary.get('balance'))}.") if ledger_summary else ''
+        upload_text=' Файлы выполнения загружены в сделки и подтверждены повторным чтением.' if not failed else ' Не все файлы загружены; доступен безопасный повтор.'
+        send_message(token, chat_id, 'Сборный отчёт принят. '+summary+balance_text+upload_text)
         send_document(token, chat_id, result["path"], f"Итоговый разбор отчёта монтажника от {installer.get('report')}", os.path.basename(result["path"]))
-        files_text = "\n".join(f"• сделка №{item['deal_id']}: {item['filename']}" for item in installer["generated_deal_files"])
-        send_message(token, chat_id, f"Подготовлены отдельные файлы:\n{files_text}\n\nЗагрузить их в соответствующие сделки?", INSTALLER_REPORT_UPLOAD_KEYBOARD)
+        if failed:
+            files_text="\n".join(f"• сделка №{item['deal_id']}: {response.get('error')}" for item,response in failed)
+            send_message(token,chat_id,f"Не все файлы выполнения подтверждены:\n{files_text}",INSTALLER_REPORT_UPLOAD_KEYBOARD)
         return True
     if pending == "installer_report_upload" and value == "📤 Загрузить выполнение в сделки":
         results = []

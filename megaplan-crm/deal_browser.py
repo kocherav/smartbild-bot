@@ -576,6 +576,11 @@ def main():
         if not path.startswith("/tmp/installer-report-deal-"):
             raise ValueError("разрешена загрузка только файла выполнения, сформированного ботом")
         api._call("GET", f"/deal/{deal_id}")
+        existing_files=api._call("GET",f"/deal/{deal_id}/allFiles",params={"limit":100}).get("data") or []
+        existing=next((item for item in existing_files if str(item.get('name') or '')==os.path.basename(path)),None)
+        if existing:
+            print(json.dumps({"ok":True,"deal_id":deal_id,"file_id":str(existing.get('id')),
+                              "name":existing.get('name'),"duplicate":True,"read_back":True},ensure_ascii=False));return
         uploaded = api.upload_file(path)
         comment = api._call("POST", f"/deal/{deal_id}/comments", json_body={
             "contentType": "Comment",

@@ -26,12 +26,17 @@ def combined(legacy,path,installer_ref='1000142'):
             for row in db.execute('SELECT source_digest,payload FROM legacy_ledger_jobs'):
                 payload=json.loads(row['payload'])
                 matches=[op for op in data['operations'] if op.get('type')=='accrual' and op.get('source_hash')==row['source_digest']]
+                expected=float(payload.get('gross_amount',payload['payable_amount']))
                 if matches:
-                    if len(matches)!=1 or abs(float(matches[0]['amount'])-float(payload['payable_amount']))>.01:raise ValueError('Расхождение начисления сборного отчёта')
+                    if len(matches)!=1 or abs(float(matches[0]['amount'])-expected)>.01:raise ValueError('Расхождение начисления сборного отчёта')
                     continue
                 data['operations'].append(dict(id='pending-report:'+row['source_digest'],source_hash=row['source_digest'],type='accrual',
-                    date=payload['report_date'],amount=payload['payable_amount'],deals=sorted({str(r['deal_id']) for r in payload.get('exceptions',[]) if r.get('deal_id')}),
-                    display_name='Принятый сборный отчёт от '+payload['report_date'],created_at='',source_file=os.path.basename(payload['source_path']),origin='installation'))
+                    date=payload['report_date'],amount=expected,deals=sorted({str(r['deal_id']) for r in payload.get('exceptions',[]) if r.get('deal_id')}),
+                    executions=payload.get('executions') or [],display_name='Принятый сборный отчёт от '+payload['report_date'],created_at='',source_file=os.path.basename(payload['source_path']),origin='installation'))
+                for index,item in enumerate(payload.get('withholdings') or []):
+                    data['operations'].append(dict(id=f"pending-withholding:{row['source_digest']}:{index}",type='withholding',
+                        date=payload['report_date'],amount=item['amount'],basis=item.get('basis'),accrual_id='pending-report:'+row['source_digest'],
+                        source_hash=row['source_digest'],created_at='',origin='installation'))
         payments=db.execute('SELECT p.* FROM payments p JOIN installations i ON i.deal_id=p.deal_id WHERE i.installer_ref=?',(str(installer_ref),)).fetchall()
         for row in payments:
             identities={str(row['external_id'] or ''),str(row['request_id'] or '')}-{''}
