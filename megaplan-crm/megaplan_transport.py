@@ -34,6 +34,11 @@ RECOVERY_QUIET = 600
 FAILURE_THRESHOLD = 3
 # The owner is told only about an outage that lasts; short blips stay in the log.
 OUTAGE_NOTICE_AFTER = 600
+# Megaplan v1 encodes some reads as HTTP POST. These endpoints cannot create or
+# mutate records, so a timeout/5xx must not leave an "uncertain write" fence.
+READ_ONLY_POST_PATHS = frozenset({
+    '/BumsFinApiV01/Operation/list.api',
+})
 
 
 class ProtectionPause(RuntimeError):
@@ -154,8 +159,8 @@ def urlopen(request, timeout=30):
     method=request.get_method() if hasattr(request,'get_method') else 'GET'
     path=parsed.path
     auth=path.endswith(('/auth/access_token','/User/authorize.api'))
-    # v1 uses POST even for reads. Conservatively regard it as a write unless auth.
-    write=method not in ('GET','HEAD','OPTIONS') and not auth
+    # v1 uses POST even for reads. Keep the allowlist deliberately narrow.
+    write=method not in ('GET','HEAD','OPTIONS') and not auth and path not in READ_ONLY_POST_PATHS
     body=getattr(request,'data',None) or b''
     boundary=re.search(r'boundary=([^; ]+)',request.get_header('Content-type','')) if hasattr(request,'get_header') else None
     if boundary:body=body.replace(boundary.group(1).encode(),b'FIXED-MULTIPART-BOUNDARY')

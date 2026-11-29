@@ -53,6 +53,21 @@ def select_existing(items,p):
   raise ValueError('Ambiguous pre-existing payment')
  return None
 
+def unexplained_same_document(items,p,parts,journal):
+ # Bank document numbers are not unique: two unrelated movements can share the
+ # same date/account/number. A remotely verified operation belonging to another
+ # bank key is evidence for that other movement, not a partial duplicate here.
+ other_known_ids={str(v['operation_id']) for v in journal.values()
+                  if v.get('bank_operation_id')!=p['bank_operation_id'] and v.get('operation_id')}
+ group=[o for o in items if str((o.get('RealAccount') or {}).get('Id'))==p['account_id']
+        and o.get('Date','')[:10]==p['date'] and o.get('Kind')==p['kind']
+        and str(o.get('DocumentNumber') or '')==p['document_number']
+        and str(o.get('Id')) not in other_known_ids]
+ known_ids={str(v['operation_id']) for v in journal.values()
+            if v.get('bank_operation_id')==p['bank_operation_id'] and v.get('operation_id')}
+ return bool(group and sum(cents(o['Sum']['Value']) for o in group)!=sum(x['amount_cents'] for x in parts)
+             and not {str(o['Id']) for o in group}.issubset(known_ids))
+
 def main():
  if (ROOT/'data/posting_paused.json').exists():raise RuntimeError('Autoposting paused for payment semantics audit')
  plan=json.loads((ROOT/'evidence/posting/plan.json').read_text());api=MegaplanAPI();auth=wait_budget(v1_auth,api)
@@ -65,9 +80,7 @@ def main():
   for p in plan:by_bank.setdefault(p['bank_operation_id'],[]).append(p)
   for parts in by_bank.values():
    p=parts[0]
-   group=[o for o in items if str((o.get('RealAccount') or {}).get('Id'))==p['account_id'] and o.get('Date','')[:10]==p['date'] and o.get('Kind')==p['kind'] and str(o.get('DocumentNumber') or '')==p['document_number']]
-   known_ids={str(v['operation_id']) for v in journal['operations'].values() if v.get('bank_operation_id')==p['bank_operation_id'] and v.get('operation_id')}
-   if group and sum(cents(o['Sum']['Value']) for o in group)!=sum(x['amount_cents'] for x in parts) and not {str(o['Id']) for o in group}.issubset(known_ids):raise ValueError('Unexplained partial bank movement already exists')
+   if unexplained_same_document(items,p,parts,journal['operations']):raise ValueError('Unexplained partial bank movement already exists')
    for x in parts:
     existing=select_existing(items,x)
     if existing and x.get('allocation_scope')=='company':
