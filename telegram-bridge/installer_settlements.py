@@ -293,14 +293,20 @@ def export_xlsx(data=None):
         data = current_view()
     accruals = balances(data)
     payments = [op for op in data["operations"] if op["type"] == "payment"]
+    work_total = sum(float(row["amount"]) for row in accruals)
+    withheld_total = sum(float(row.get("withheld") or 0) for row in accruals)
+    payable_total = work_total - withheld_total
+    settled_total = sum(float(row.get("settlement_amount") or row["amount"]) for row in payments)
     wb = Workbook(); ws = wb.active; ws.title = "Сводка"
     rows = [
         ("Монтажник", INSTALLER),
-        ("Начислено", sum(float(row["amount"]) for row in accruals)),
+        ("Стоимость работ по отчётам", work_total),
+        ("Удержано", withheld_total),
+        ("Начислено Сергею к выплате", payable_total),
         ("Перечислено фактически", sum(float(row.get("gross_amount") or row["amount"]) for row in payments)),
-        ("Зачтено во взаиморасчёты", sum(float(row.get("settlement_amount") or row["amount"]) for row in payments)),
-        ("Аванс по общему балансу", max(0,sum(float(row.get('settlement_amount',row['amount'])) for row in payments)-sum(float(row['amount']) for row in accruals))),
-        ("Текущая задолженность", max(0,sum(float(row['amount']) for row in accruals)-sum(float(row.get('settlement_amount',row['amount'])) for row in payments))),
+        ("Зачтено во взаиморасчёты", settled_total),
+        ("Аванс по общему балансу", max(0, settled_total - payable_total)),
+        ("Текущая задолженность Сергею", max(0, payable_total - settled_total)),
     ]
     for row in rows: ws.append(row)
     ws.append(('Область учёта','Общие взаиморасчёты монтажника. Исторические выплаты сохранены по отчётам, без искусственного распределения по сделкам (Q-PAY-02).'))
@@ -311,10 +317,11 @@ def export_xlsx(data=None):
 
     accrual_names = {row["id"]: row.get("display_name") or f"Деревянко Сергей — отчёт от {row.get('date')}" for row in accruals}
     payment_names = {row["id"]: row.get("display_name") or f"КЛИВЭЛ №{row.get('number')} от {row.get('date')}" for row in payments}
-    ws=wb.create_sheet("Отчёты"); header(ws,["Отчёт","Дата отчёта","Сделки","Начислено","Выплачено","Остаток","Статус","Исходный файл"])
+    ws=wb.create_sheet("Отчёты"); header(ws,["Отчёт","Дата отчёта","Сделки","К выплате Сергею","Удержано","Выплачено","Остаток","Статус","Исходный файл"])
     for row in accruals:
         status="Оплачен" if abs(row["balance"])<0.01 else "Частично оплачен" if row["paid"] else "Не оплачен"
-        ws.append([accrual_names[row["id"]],row.get("date"),", ".join(row.get("deals") or []),row["amount"],row["paid"],row["balance"],status,row.get("source_file")])
+        payable = float(row["amount"]) - float(row.get("withheld") or 0)
+        ws.append([accrual_names[row["id"]],row.get("date"),", ".join(row.get("deals") or []),payable,row.get("withheld") or 0,row["paid"],row["balance"],status,row.get("source_file")])
     ws=wb.create_sheet("Выполнение по сделкам");header(ws,["Сделка","Дата выполнения","Работа","Вид записи"])
     for row in accruals:
         for item in row.get('executions') or []:ws.append([item.get('deal_id'),item.get('date') or row.get('date'),item.get('name'),item.get('kind')])

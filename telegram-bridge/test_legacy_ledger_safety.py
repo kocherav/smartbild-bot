@@ -18,6 +18,32 @@ class LegacySafety(unittest.TestCase):
         self.assertIn('без искусственного распределения',text)
         self.assertEqual(before,self.path.read_bytes())
         book.close()
+
+    def test_export_uses_net_payable_everywhere_and_shows_withholding_separately(self):
+        from openpyxl import load_workbook
+        data = {
+            'operations': [
+                {'id': 'report-20-11', 'type': 'accrual', 'amount': 398300,
+                 'date': '20.11.2026', 'display_name': 'Отчёт 20.11.2026'},
+                {'id': 'withholding-20-11', 'type': 'withholding', 'amount': 63000,
+                 'date': '20.11.2026', 'accrual_id': 'report-20-11', 'basis': 'ЗП Виталика'},
+            ],
+            'allocations': [],
+        }
+        path = ledger.export_xlsx(data)
+        book = load_workbook(path, data_only=True)
+        summary = {row[0].value: row[1].value for row in book['Сводка']}
+        self.assertEqual(398300, summary['Стоимость работ по отчётам'])
+        self.assertEqual(63000, summary['Удержано'])
+        self.assertEqual(335300, summary['Начислено Сергею к выплате'])
+        self.assertEqual(335300, summary['Текущая задолженность Сергею'])
+        reports = book['Отчёты']
+        headers = [cell.value for cell in reports[1]]
+        values = dict(zip(headers, [cell.value for cell in reports[2]]))
+        self.assertEqual(335300, values['К выплате Сергею'])
+        self.assertEqual(63000, values['Удержано'])
+        self.assertEqual(335300, values['Остаток'])
+        book.close()
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory(); self.path=Path(self.tmp.name)/'ledger.json'
         self.patch=patch.object(ledger,'LEDGER',str(self.path)); self.patch.start()
