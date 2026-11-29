@@ -20,4 +20,14 @@ class ContextTests(unittest.TestCase):
         with patch('crm_context.read',side_effect=self.source):
             r=enrich([row],{'111':{'inn':'buyer'}})[0]
             self.assertEqual(r['project'],'');self.assertEqual(r['crm_candidate'],'887')
+    def test_assigned_company_operation_without_deal_does_not_crash_or_invent_project(self):
+        row=self.row();row.update(date='2026-09-25',number='140',purpose='Комиссия банка')
+        def source(name,default):
+            if name=='bank_statement_registry.json':
+                return {'transactions':[{'account':'111','date':'25.09.2026','document_number':'140','amount':'100.00','counterparty_inn':'supplier','direction':'expense','status':'assigned','megaplan_operation_ids':['3266']}]}
+            return default
+        with patch('crm_context.read',side_effect=source):
+            r=enrich([row],{'111':{'inn':'buyer'}})[0]
+        self.assertEqual('',r['project'])
+        self.assertNotIn('Ранее подтверждённое разнесение',r['crm_evidence'])
 if __name__=='__main__':unittest.main()

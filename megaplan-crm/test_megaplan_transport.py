@@ -197,6 +197,18 @@ class TransportTest(unittest.TestCase):
         self.error(500,'POST')
         with t.connect() as db:self.assertEqual(1,db.execute('SELECT count(*) FROM uncertain').fetchone()[0])
 
+    def test_v1_operation_list_post_is_read_only_and_never_fenced(self):
+        req=urllib.request.Request(
+            'https://cclimat.megaplan.ru/BumsFinApiV01/Operation/list.api',
+            data=b'Limit=100&Offset=0',method='POST')
+        exc=urllib.error.HTTPError('url',502,'bad gateway',{},io.BytesIO(b'{}'))
+        with patch.object(urllib.request,'urlopen',side_effect=exc):
+            with self.assertRaises(urllib.error.HTTPError):
+                with t.urlopen(req):pass
+        with t.connect() as db:
+            self.assertEqual(0,db.execute('SELECT count(*) FROM uncertain').fetchone()[0])
+        self.assertEqual(b'{}',self.success(req))
+
     def test_malformed_json_pauses_when_repeated(self):
         for _ in range(t.FAILURE_THRESHOLD):
             with patch.object(urllib.request,'urlopen',return_value=io.BytesIO(b'<html>')):
