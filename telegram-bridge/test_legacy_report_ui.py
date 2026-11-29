@@ -132,7 +132,27 @@ class LegacyUITests(unittest.TestCase):
                     bridge.handle_deal_ui('token','manager',ui.CONFIRM,_background=True)
                     self.assertEqual(['accept_legacy_report','sync_legacy_ledger'],[c.args[0]['action'] for c in commit.call_args_list])
                     old_accrual.assert_not_called(); saved.assert_called_once(); facts.assert_called_once()
-                    self.assertEqual('installer_report_upload',bridge.UI_CONTEXT.state['pending'])
+                    self.assertIsNone(bridge.UI_CONTEXT.state.get('pending'))
+
+    def test_one_confirmation_accepts_syncs_and_uploads_in_order(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);deal_file=root/'deal.xlsx';deal_file.write_bytes(b'x')
+            calls=[]
+            def workflow(spec):calls.append(spec['action']);return {'ok':True,'result':{'summary':{}}}
+            def upload(spec):calls.append(spec['action']);return {'ok':True,'file_id':'1','read_back':True}
+            with (patch.multiple(bridge,RUNTIME_ACTIVE=True,UI_CONTEXT=None,INSTALLER_CHAT_IDS=set(),
+                      DEAL_UI_STATE_FILE=str(root/'state.json'),DEAL_UI_STATE_LOCK_FILE=str(root/'state.lock')),
+                  patch.object(bridge,'send_message'),patch.object(bridge,'send_document'),
+                  patch.object(bridge,'save_approved_installer_report'),patch.object(bridge,'save_installer_fact_registry'),
+                  patch.object(bridge,'save_installer_object_deals'),patch.object(bridge,'run_installation_workflow',side_effect=workflow),
+                  patch.object(bridge,'run_deal_browser',side_effect=upload),
+                  patch.object(bridge,'build_installer_report_result',return_value={'ok':True,'path':'fixture.xlsx','deal_files':[{'deal_id':'1','path':str(deal_file),'filename':'deal.xlsx'}]})):
+                bridge.UI_CONTEXT=bridge.ui_state_store().bind('manager','1')
+                bridge.update_deal_ui_state('manager',pending=ui.PENDING_CONFIRM,installer_report={'exceptions':[],'payable_amount':400},
+                    installer_bundle_digest='digest',installer_bundle_preview={'fingerprint':'hash'})
+                bridge.handle_deal_ui('token','manager',ui.CONFIRM,_background=True)
+                self.assertEqual(['accept_legacy_report','sync_legacy_ledger','upload_execution_file'],calls)
+                self.assertIsNone(bridge.UI_CONTEXT.state.get('pending'))
 
     def test_render_failure_returns_to_review_without_commit(self):
         with tempfile.TemporaryDirectory() as tmp:

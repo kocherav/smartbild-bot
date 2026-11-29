@@ -51,32 +51,52 @@ def record_accrual(session):
     source_path = session.get("source_path")
     source_hash = digest_file(source_path) if source_path and os.path.isfile(source_path) else operation_id("source", json.dumps(session.get("report_lines") or [], ensure_ascii=False, sort_keys=True))
     oid = operation_id("accrual", source_hash)
-    amount = float(session.get("payable_amount") if session.get("payable_amount") is not None else session.get("net_total") or 0)
+    net = float(session.get("payable_amount") if session.get("payable_amount") is not None else session.get("net_total") or 0)
+    withholding_rows=[]
+    for index,row in enumerate(session.get('report_lines') or []):
+        if row.get('kind')=='Удержание' or (row.get('sign')==-1 and 'удерж' in str(row.get('source') or '').casefold()):
+            value=abs(float(row.get('amount') or 0))
+            if value:withholding_rows.append((index,row,value))
+    amount=round(net+sum(value for _index,_row,value in withholding_rows),2)
     if not math.isfinite(amount) or amount<0: raise ValueError('Некорректная сумма начисления')
     existing = next((op for op in data["operations"] if op["id"] == oid), None)
     if existing:
         if round(float(existing['amount']),2)!=round(amount,2):
             raise ValueError('Этот отчёт уже принят с другой суммой; требуется отдельная корректировка, повторная приёмка запрещена')
-        return existing, False
-    op = {
-        "id": oid, "type": "accrual", "installer": INSTALLER,
-        "display_name": f"Деревянко Сергей — отчёт от {session.get('report_date') or session.get('report')}",
-        "date": session.get("report_date") or session.get("report"),
-        "amount": amount, "source_hash": source_hash,
-        "source_file": os.path.basename(source_path or ""),
-        "report": session.get("report"),
-        "deals": sorted({str(item.get("deal_id")) for item in session.get("exceptions") or [] if item.get("deal_id")}),
-        "created_at": datetime.utcnow().isoformat(timespec="seconds") + "Z",
-    }
-    data["operations"].append(op)
-    allocate_available_advances(data,op)
+        created=False
+        accrual=existing
+    else:
+        op = {
+            "id": oid, "type": "accrual", "installer": INSTALLER,
+            "display_name": f"{INSTALLER} — отчёт от {session.get('report_date') or session.get('report')}",
+            "date": session.get("report_date") or session.get("report"),
+            "amount": amount, "source_hash": source_hash,
+            "source_file": os.path.basename(source_path or ""),
+            "report": session.get("report"),
+            "executions":session.get('executions') or [],
+            "deals": sorted({str(item.get("deal_id")) for item in session.get("exceptions") or [] if item.get("deal_id")}),
+            "created_at": datetime.utcnow().isoformat(timespec="seconds") + "Z",
+        }
+        data["operations"].append(op);accrual=op;created=True
+    for index,row,value in withholding_rows:
+        basis=str(row.get('source') or row.get('kind') or 'Удержание')
+        wid=operation_id('withholding',f'{source_hash}|{index}|{basis}|{value:.2f}')
+        old=next((item for item in data['operations'] if item['id']==wid),None)
+        if old:
+            if round(float(old['amount']),2)!=round(value,2):raise ValueError('Удержание уже записано с другой суммой')
+            continue
+        data['operations'].append({'id':wid,'type':'withholding','installer':INSTALLER,'date':session.get('report_date') or session.get('report'),
+            'amount':value,'basis':basis,'source_hash':source_hash,'accrual_id':accrual['id'],
+            'created_at':datetime.utcnow().isoformat(timespec='seconds')+'Z'})
+    if created:allocate_available_advances(data,accrual)
     save(data)
-    return op, True
+    return accrual, created
 
 
 def allocate_available_advances(data,accrual):
     """Use only unapplied historical credit; never rewrite old allocations/rates."""
-    remaining=round(float(accrual['amount']),2)
+    withheld=sum(float(row['amount']) for row in data['operations'] if row.get('type')=='withholding' and row.get('accrual_id')==accrual['id'])
+    remaining=round(float(accrual['amount'])-withheld,2)
     for payment in sorted((x for x in data['operations'] if x.get('type')=='payment'),
                           key=lambda x:(date_key(x.get('date')),x.get('created_at') or '')):
         credit=float(payment['settlement_amount'] if payment.get('settlement_amount') is not None else payment['amount'])
@@ -158,8 +178,19 @@ def balances(data):
         if op["type"] != "accrual":
             continue
         paid = allocated.get(op["id"], 0)
-        result.append({**op, "paid": paid, "balance": float(op["amount"]) - paid})
+        withheld=sum(float(row['amount']) for row in data['operations'] if row.get('type')=='withholding' and row.get('accrual_id')==op['id'])
+        result.append({**op, "withheld":withheld,"paid": paid, "balance": float(op["amount"]) - withheld - paid})
     return result
+
+def summary(data,as_of=None):
+    cutoff=date_key(as_of) if as_of else datetime.max
+    rows=[row for row in data['operations'] if date_key(row.get('date'))<=cutoff]
+    accrued=round(sum(float(row['amount']) for row in rows if row.get('type')=='accrual'),2)
+    withheld=round(sum(float(row['amount']) for row in rows if row.get('type')=='withholding'),2)
+    paid=round(sum(float(row.get('settlement_amount',row['amount'])) for row in rows if row.get('type')=='payment'),2)
+    balance=round(accrued-withheld-paid,2)
+    return {'date':as_of,'accrued':accrued,'withheld':withheld,'paid':paid,'balance':abs(balance),
+            'direction':'company_owes_installer' if balance>=0 else 'installer_owes_company'}
 
 
 def date_key(value):
@@ -284,6 +315,9 @@ def export_xlsx(data=None):
     for row in accruals:
         status="Оплачен" if abs(row["balance"])<0.01 else "Частично оплачен" if row["paid"] else "Не оплачен"
         ws.append([accrual_names[row["id"]],row.get("date"),", ".join(row.get("deals") or []),row["amount"],row["paid"],row["balance"],status,row.get("source_file")])
+    ws=wb.create_sheet("Выполнение по сделкам");header(ws,["Сделка","Дата выполнения","Работа","Вид записи"])
+    for row in accruals:
+        for item in row.get('executions') or []:ws.append([item.get('deal_id'),item.get('date') or row.get('date'),item.get('name'),item.get('kind')])
     ws=wb.create_sheet("Выплаты"); header(ws,["Платёж","Дата","Номер","Получатель","Способ","Перечислено","Коэффициент","Зачтено","Назначение","Аванс","Файл"])
     for row in payments: ws.append([payment_names[row["id"]],row.get("date"),row.get("number"),row.get("recipient"),"Безналичная" if row.get("payment_method") == "cashless" else "Наличная",row.get("gross_amount") or row["amount"],row.get("coefficient"),row.get("settlement_amount") or row["amount"],row.get("purpose"),row.get("unallocated_advance"),row.get("source_file")])
     ws=wb.create_sheet("Распределение выплат"); header(ws,["Платёж","Отчёт","Сумма"])

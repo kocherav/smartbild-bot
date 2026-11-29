@@ -5,7 +5,7 @@ import math
 import os
 import re
 
-CONFIRM='✅ Принять сборный отчёт'
+CONFIRM='✅ Утвердить черновик'
 PENDING_CONFIRM='installer_report_bundle_confirm'
 PENDING_MAP='installer_report_bundle_map'
 PENDING_COST='installer_report_material_review'

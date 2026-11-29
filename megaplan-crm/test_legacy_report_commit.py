@@ -59,6 +59,22 @@ class LegacyCommitTests(unittest.TestCase):
         result=commit.accept(self.session,self.digest,self.preview()['fingerprint'],'manager')
         self.assertEqual([],result['reports']);self.assertEqual(0,result['materials_total'])
 
+    def test_material_invoice_registry_decides_without_manual_question(self):
+        import json
+        self.session['report_lines']=[{'deal_id':'1','kind':'Материал','source':'Счёт N, кабель','amount':50}]
+        Path(self.tmp.name,'procurement_registry.json').write_text(json.dumps({'invoices':[{
+            'number':'N','allocations':[{'deal_id':'1','amount':50}]}]}))
+        result=self.preview()
+        self.assertTrue(result['ready']);self.assertEqual([],result['cost_review'])
+        self.assertEqual('already_accounted',result['materials'][0]['cost_decision'])
+
+    def test_material_without_registry_duplicate_is_included(self):
+        import json
+        self.session['report_lines']=[{'deal_id':'1','kind':'Материал','source':'Кабель','amount':50}]
+        Path(self.tmp.name,'procurement_registry.json').write_text(json.dumps({'invoices':[]}))
+        result=self.preview()
+        self.assertTrue(result['ready']);self.assertEqual('additional',result['materials'][0]['cost_decision'])
+
     def test_new_supplier_allocation_invalidates_cost_preview(self):
         import json
         self.session['report_lines']=[{'deal_id':'1','kind':'Материал','source':'Cable','amount':50,'cost_decision':'additional','cost_confirmed':True}]

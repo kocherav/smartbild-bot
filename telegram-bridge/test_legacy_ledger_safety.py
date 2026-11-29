@@ -42,6 +42,17 @@ class LegacySafety(unittest.TestCase):
         self.assertTrue(ledger.record_accrual(session)[1])
         self.assertFalse(ledger.record_accrual(session)[1])
         self.assertEqual(1,len(ledger.load()['operations']))
+    def test_gross_accrual_and_withholding_are_separate_idempotent_operations(self):
+        session={'report_lines':[{'kind':'Работа','amount':150},{'kind':'Удержание','source':'Инструмент','amount':-50,'sign':-1}],
+                 'payable_amount':100,'report_date':'20.11.2026'}
+        ledger.record_accrual(session);ledger.record_accrual(session)
+        operations=ledger.load()['operations']
+        self.assertEqual(['accrual','withholding'],[row['type'] for row in operations])
+        self.assertEqual([150,50],[row['amount'] for row in operations])
+        self.assertEqual('Инструмент',operations[1]['basis'])
+        summary=ledger.summary(ledger.load(),'20.11.2026')
+        self.assertEqual({'accrued':150,'withheld':50,'paid':0,'balance':100,'direction':'company_owes_installer'},
+                         {key:summary[key] for key in ('accrued','withheld','paid','balance','direction')})
     def test_invalid_accrual_has_no_record(self):
         for amount in (-1,float('inf'),float('nan')):
             with self.assertRaises(ValueError): ledger.record_accrual({'payable_amount':amount})

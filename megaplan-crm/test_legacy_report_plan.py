@@ -22,6 +22,12 @@ class LegacyPlanTests(unittest.TestCase):
         result=plan(self.session,self.works)
         self.assertTrue(result['ready']);self.assertEqual([],result['matched'])
         self.assertEqual('4000',result['additional_costs'][0]['amount'])
+    def test_resolved_amount_only_row_is_automatic_additional_cost(self):
+        self.session={'exceptions':[{'type':'amount','deal_id':'861','source':'Дополнительный монтаж',
+            'amount':4000,'resolution':'сделка №861'}]}
+        result=plan(self.session,self.works)
+        self.assertTrue(result['ready']);self.assertEqual([],result['review'])
+        self.assertEqual('4000',result['additional_costs'][0]['amount'])
     def test_ambiguous_position_requires_mapping(self):
         self.works['861'].append({**self.works['861'][0],'id':4})
         self.assertFalse(plan(self.session,self.works)['ready'])
@@ -48,7 +54,8 @@ class LegacyPlanTests(unittest.TestCase):
     def test_manager_exception_without_quantity_is_not_silently_dropped(self):
         self.session['exceptions'].append({'type':'amount','deal_id':'861','source':'Дополнительные работы','amount':300,'resolution':'на сделку'})
         result=plan(self.session,self.works)
-        self.assertFalse(result['ready']); self.assertEqual(1,len(result['review']))
+        self.assertTrue(result['ready']); self.assertEqual([],result['review'])
+        self.assertEqual('300',result['additional_costs'][0]['amount'])
     def test_material_exception_does_not_reappear_as_work_after_cost_confirmation(self):
         self.session['report_lines'].append({'kind':'Материал','deal_id':'861','source':'Материал-8.000','amount':8000,'cost_decision':'additional','cost_confirmed':True})
         self.session['exceptions'].append({'type':'material','deal_id':'861','source':'Материал-8.000','amount':8000,'resolution':'внеплановый расход'})

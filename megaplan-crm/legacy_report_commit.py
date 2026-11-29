@@ -4,6 +4,7 @@ The caller must confirm the complete preview before accepting. Remote
 publications are queued; they are never performed in the acceptance transaction.
 """
 from datetime import datetime
+import copy
 import hashlib
 import json
 import re
@@ -25,12 +26,34 @@ def prepare(session,db):
             WHERE w.deal_id=? AND w.cost_kind='work' GROUP BY w.id ORDER BY w.id''',(deal,)).fetchall()
         works[deal]=[dict(row) for row in rows]
     result=plan(session,works)
+    registry_path=os.path.join(os.path.dirname(iw.DB),'procurement_registry.json')
+    registry_data=None
+    if result.get('cost_review') and os.path.isfile(registry_path):
+        try:
+            with open(registry_path,encoding='utf-8') as source:registry_data=json.load(source)
+        except (OSError,ValueError,TypeError):registry_data=None
+    if result.get('cost_review') and registry_data is not None:
+        prepared=copy.deepcopy(session)
+        for review in result['cost_review']:
+            if not str(review.get('source_key','')).startswith('line:'):continue
+            row=prepared['report_lines'][int(review['source_key'].split(':')[1])]
+            deal=str(review.get('deal_id') or ''); source=str(review.get('source') or '').casefold()
+            amount=round(float(review.get('amount') or 0),2)
+            duplicate=False
+            for invoice in registry_data.get('invoices') or []:
+                number=str(invoice.get('number') or '').strip().casefold()
+                if not number or number not in source:continue
+                duplicate=any(str(a.get('deal_id'))==deal and abs(float(a.get('amount') or 0)-amount)<.01
+                              for a in invoice.get('allocations') or [])
+                if duplicate:break
+            row.update(cost_decision='already_accounted' if duplicate else 'additional',cost_confirmed=True)
+        result=plan(prepared,works)
     result['candidates_by_deal']=works
     if result['cost_review'] or result.get('materials'):
         # Local procurement evidence is part of the review fingerprint. A newly
         # allocated invoice invalidates the confirmation instead of duplicating it.
         from procurement_workflow import load_json
-        data=load_json(os.path.join(os.path.dirname(iw.DB),'procurement_registry.json'),{})
+        data=registry_data if registry_data is not None else load_json(registry_path,{})
         contexts={deal:[] for deal in deals}
         for invoice in data.get('invoices') or []:
             for allocation in invoice.get('allocations') or []:
@@ -115,8 +138,15 @@ def accept(session,source_digest,expected_fingerprint,actor):
             reports.append({'deal_id':deal,'report_id':report_id})
         receipt={'reports':reports,'total':preview['total'],'materials_total':sum(float(r['amount']) for r in materials),
                  'additional_costs':extras,'additional_total':sum(float(r['amount']) for r in extras),'material_decisions':preview.get('materials') or [],'publication_pending':True}
+        withholding_rows=[r for r in session.get('report_lines') or [] if r.get('kind')=='Удержание' or (r.get('sign')==-1 and 'удерж' in str(r.get('source') or '').casefold())]
         projection={'source_path':retained,'report_date':report_date,'report':session.get('report'),
-                    'payable_amount':payable,'exceptions':[{'deal_id':r['deal_id']} for r in reports]}
+                    'payable_amount':payable,'report_lines':session.get('report_lines') or [],
+                    'gross_amount':payable+sum(abs(float(r.get('amount') or 0)) for r in withholding_rows),
+                    'withholdings':[{'amount':abs(float(r.get('amount') or 0)),'basis':r.get('source')} for r in withholding_rows],
+                    'exceptions':[{'deal_id':r['deal_id']} for r in reports],
+                    'executions':[{'deal_id':r['deal_id'],'name':r.get('name') or r.get('source'),
+                                   'date':report_date,'kind':'additional_cost' if r in extras else 'work'}
+                                  for r in preview['matched']+extras]}
         db.execute('INSERT INTO legacy_ledger_jobs(source_digest,payload,updated_at) VALUES(?,?,?)',
                    (source_digest,json.dumps(projection,ensure_ascii=False,allow_nan=False),iw.now()))
         db.execute('INSERT INTO legacy_acceptances VALUES(?,?,?,?)',(source_digest,payload_hash,json.dumps(receipt),iw.now()))
@@ -141,11 +171,12 @@ def sync_ledger(source_digest=None,limit=1):
             query+=' ORDER BY updated_at LIMIT ?'; params.append(max(1,min(int(limit),5)))
             rows=db.execute(query,params).fetchall()
         finally:db.close()
-        failures={}
+        failures={};summary_date=None
         for row in rows:
             error=None
             try:
                 payload=json.loads(row['payload'])
+                summary_date=payload.get('report_date')
                 if installer_settlements.digest_file(payload['source_path'])!=row['source_digest']:
                     raise ValueError('Сохранённый оригинал отчёта повреждён')
                 installer_settlements.record_accrual(payload)
@@ -157,4 +188,7 @@ def sync_ledger(source_digest=None,limit=1):
                 db.commit()
             finally:db.close()
             if error:failures[row['source_digest']]=error
-        return {'pending_errors':failures}
+        result={'pending_errors':failures}
+        if source_digest and not failures:
+            result['summary']=installer_settlements.summary(installer_settlements.load(),summary_date)
+        return result
