@@ -2895,8 +2895,20 @@ def installer_objects_text(session):
 def installer_review_text(session):
     exceptions = session.get("exceptions") or []
     unresolved = [item for item in exceptions if not item.get("resolution") or item.get("resolution") == "оставлено вопросом"]
+    accounted = [
+        item for item in session.get("report_lines") or []
+        if item.get("sign") not in (None, 0) and item.get("amount") is not None
+    ]
+    if accounted and not unresolved:
+        count = len(accounted)
+        total = session.get("payable_amount")
+        if total is None:
+            total = session.get("net_total")
+        heading = f"Подготовлено к утверждению: {count} строк на {money(total)}."
+    else:
+        heading = f"Понятные строки: {session.get('automatic_count', 0)} на {money(session.get('automatic_sum', 0))}."
     lines = [
-        f"Понятные строки: {session.get('automatic_count', 0)} на {money(session.get('automatic_sum', 0))}.",
+        heading,
         f"Требуют решения: {len(unresolved)}.",
     ]
     for item in unresolved[:8]:
@@ -5531,7 +5543,7 @@ def handle_deal_ui(token, chat_id, text, _background=False):
         row=rows[int(value)-1];preview['review']=[row]
         update_deal_ui_state(chat_id,pending=legacy_report_ui.PENDING_MAP,installer_bundle_preview=preview)
         works=(preview.get('candidates_by_deal') or {}).get(row['deal_id']) or []
-        send_message(token,chat_id,f"{row['name']} — {row['amount']} ₽, сделка №{row['deal_id']}.\nВыберите отдельную затрату либо введите ID работы; количество.\n"+'\n'.join(f"ID {w['id']} — {w['name']} ({w.get('unit')})" for w in works if w.get('active',True)),{'keyboard':[[{'text':legacy_report_ui.EXTRA}],[{'text':'❌ Отмена'}]],'resize_keyboard':True})
+        send_message(token,chat_id,f"{row['name']} — {row['amount']} ₽, сделка №{row['deal_id']}.\nВыберите автоподбор, отдельную затрату либо введите ID работы; количество.\n"+'\n'.join(f"ID {w['id']} — {w['name']} ({w.get('unit')})" for w in works if legacy_report_ui.available(w)),{'keyboard':[[{'text':legacy_report_ui.AUTO}],[{'text':legacy_report_ui.EXTRA}],[{'text':'❌ Отмена'}]],'resize_keyboard':True})
         return True
     if pending_now==legacy_report_ui.PENDING_COST:
         try:

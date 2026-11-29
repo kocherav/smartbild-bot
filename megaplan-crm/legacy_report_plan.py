@@ -33,7 +33,7 @@ def plan(session,works_by_deal):
             if qty==0 and amount==0: continue
             sources.append({'deal_id':deal,'source_key':f'table:{table_index}:{table.get("id",0)}:{index}',
                 'accepted_baseline':row.get('accepted_baseline'),'name':row.get('name'),'unit':row.get('unit'),'quantity':str(qty),'amount':str(amount),
-                'extra_cost_confirmed':row.get('extra_cost_confirmed',False),'work_item_id':row.get('work_item_id'),'manual_amount_confirmed':row.get('manual_amount_confirmed',False)})
+                'extra_cost_confirmed':row.get('extra_cost_confirmed',False),'work_item_id':row.get('work_item_id'),'manual_amount_confirmed':row.get('manual_amount_confirmed',False),'work_allocations':row.get('work_allocations')})
     nonwork={'Аванс','Удержание','Премия','Зачёт оборудования','Заголовок','Итог из PDF','Итог начислений из PDF','Подытог из PDF'}
     separate=[]; line_keys=set(); material_keys=set(); cost_review=[]; materials=[]
     for index,row in enumerate(session.get('report_lines') or []):
@@ -56,7 +56,7 @@ def plan(session,works_by_deal):
         line_keys.add((deal,norm(row.get('source'))))
         sources.append({'deal_id':deal,'source_key':f'line:{index}','name':row.get('source'),
             'unit':row.get('unit'),'quantity':row.get('qty'),'amount':row.get('amount'),
-            'extra_cost_confirmed':row.get('extra_cost_confirmed',False),'work_item_id':row.get('work_item_id'),'manual_amount_confirmed':row.get('manual_amount_confirmed',False)})
+            'extra_cost_confirmed':row.get('extra_cost_confirmed',False),'work_item_id':row.get('work_item_id'),'manual_amount_confirmed':row.get('manual_amount_confirmed',False),'work_allocations':row.get('work_allocations')})
     for index,item in enumerate(session.get('exceptions') or []):
         if item.get('type')=='table': continue
         deal=str(item.get('deal_id') or '')
@@ -69,9 +69,16 @@ def plan(session,works_by_deal):
         if (deal,norm(item.get('source'))) in line_keys or (deal,norm(item.get('source'))) in represented: continue
         sources.append({'deal_id':deal,'source_key':f'exception:{index}','name':item.get('source'),
             'unit':item.get('unit'),'quantity':item.get('qty'),'amount':item.get('amount'),
-            'extra_cost_confirmed':item.get('extra_cost_confirmed',False),'work_item_id':item.get('work_item_id'),'manual_amount_confirmed':item.get('manual_amount_confirmed',False)})
-    used={}; additional=[]
+            'extra_cost_confirmed':item.get('extra_cost_confirmed',False),'work_item_id':item.get('work_item_id'),'manual_amount_confirmed':item.get('manual_amount_confirmed',False),'work_allocations':item.get('work_allocations')})
+    expanded=[]
     for row in sources:
+        allocations=row.get('work_allocations') or []
+        if allocations:
+            for index,allocation in enumerate(allocations):
+                expanded.append({**row,**allocation,'source_key':f"{row['source_key']}:allocation:{index}",'work_allocations':None,'manual_amount_confirmed':False})
+        else:expanded.append(row)
+    used={}; additional=[]
+    for row in expanded:
         try:
             if row.get('extra_cost_confirmed') is True:
                 amount=number(row['amount'])
