@@ -8405,10 +8405,19 @@ def run_deal_proposal(spec):
     try:
         result = subprocess.run(
             [REPORT_VENV_PY, os.path.join(MEGAPLAN_DIR, 'deal_proposal.py')],
-            input=json.dumps(spec), capture_output=True, text=True, timeout=180,
+            # Updating tax on a large specification is intentionally serialized
+            # by the CRM transport (one verified OfferRow write at a time).  The
+            # CRM helper may safely wait up to 240 seconds for its shared request
+            # budget, so the parent must not kill it at 180 seconds while the
+            # confirmed writes are still completing.
+            input=json.dumps(spec), capture_output=True, text=True, timeout=360,
         )
-        return json.loads(result.stdout)
-    except Exception:
+        lines = (result.stdout or '').strip().splitlines()
+        if not lines:
+            raise ValueError('empty proposal response')
+        return json.loads(lines[-1])
+    except Exception as exc:
+        print(f'{LOG_PREFIX} deal proposal subprocess failed: {type(exc).__name__}: {exc}', file=sys.stderr)
         return {'ok': False, 'error': 'Не удалось завершить формирование КП. Повторная попытка не создаст новую сделку.'}
 
 
