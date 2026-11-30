@@ -1,4 +1,5 @@
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -8,6 +9,27 @@ import durable_json as storage
 import installer_settlements as ledger
 
 class LegacySafety(unittest.TestCase):
+    def test_atomic_save_preserves_existing_permissions_and_acl(self):
+        storage.save(str(self.path),{'value':1})
+        os.chmod(self.path,0o640)
+        acl=b'posix-acl-fixture'
+        with patch.object(storage.os,'getxattr',return_value=acl) as getxattr, \
+             patch.object(storage.os,'setxattr') as setxattr:
+            storage.save(str(self.path),{'value':2})
+        self.assertEqual(0o640,self.path.stat().st_mode & 0o777)
+        getxattr.assert_called_once_with(str(self.path),storage._POSIX_ACL_XATTR,follow_symlinks=False)
+        self.assertEqual(storage._POSIX_ACL_XATTR,setxattr.call_args.args[1])
+        self.assertEqual(acl,setxattr.call_args.args[2])
+        self.assertEqual({'value':2},storage.read(str(self.path),dict))
+
+    def test_owner_startup_restores_shared_acl_mask_without_changing_data(self):
+        self.path.write_text('{"value": 1}',encoding='utf-8')
+        before=self.path.read_bytes()
+        os.chmod(self.path,0o600)
+        self.assertTrue(storage.restore_shared_read_mask(str(self.path)))
+        self.assertEqual(0o640,self.path.stat().st_mode & 0o777)
+        self.assertEqual(before,self.path.read_bytes())
+
     def test_export_preserves_history_and_labels_global_scope(self):
         from openpyxl import load_workbook
         ledger.save({'operations':[],'allocations':[]})
