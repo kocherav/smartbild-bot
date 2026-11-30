@@ -17,6 +17,7 @@ MOVE_STATUS = "move_status"
 ISSUE_INVOICE = "issue_invoice"
 GET_INVOICE = "get_invoice"
 GET_ECONOMICS = "get_economics"
+ADD_POSITION = "add_position"
 
 
 @dataclass(frozen=True)
@@ -174,6 +175,28 @@ def classify(text):
     if compact_invoice:
         return compact_invoice
     deal_id = _deal_id(original)
+
+    if re.search(r"\b(?:добав|внес|включ)\w*\b", folded) and re.search(r"\b(?:позици|товар|оборудован|пульт)\w*\b", folded):
+        qty_match = re.search(r"(?i)(\d+(?:[.,]\d+)?)\s*шт\.?\b", original)
+        money_matches = list(re.finditer(r"(?i)(\d[\d ]*(?:[.,]\d+)?)\s*(?:₽|руб\w*|р\.?)(?!\w)", original))
+        quantity = float(qty_match.group(1).replace(',', '.')) if qty_match else None
+        amount = float(money_matches[-1].group(1).replace(' ', '').replace(',', '.')) if money_matches else None
+        explicit_unit = bool(re.search(r"(?i)(?:по|за)\s*\d[\d ]*(?:[.,]\d+)?\s*(?:₽|руб\w*|р\.?)|цена\s+за\s+(?:1|одну)\s*шт", original))
+        name = original
+        name = re.sub(r"(?i)^.*?\b(?:добав|внес|включ)\w*\b", "", name, count=1)
+        name = re.sub(r"(?i)\b(?:в|по)\s+сделк\w*\s*(?:№|номер)?\s*\d+\S*", "", name)
+        name = re.sub(r"(?i)^\s*(?:позици\w*|товар\w*|оборудован\w*)\s*", "", name)
+        if qty_match:
+            name = name.replace(qty_match.group(0), " ")
+        for match in money_matches:
+            name = name.replace(match.group(0), " ")
+        name = re.sub(r"(?i)\b(?:по|за)\s*$", "", name).strip(" .,:;!?«»\"—-") or None
+        missing = tuple(key for key, value in (("deal", deal_id), ("name", name), ("quantity", quantity), ("price", amount)) if not value)
+        if amount and quantity and quantity != 1 and not explicit_unit:
+            missing += ("price_scope",)
+        return Intent(ADD_POSITION, deal_id, name,
+                      fields={"quantity": quantity, "amount": amount, "unit_price": amount if explicit_unit or quantity == 1 else None},
+                      missing=missing)
 
     # «Создай счёт по сделке 900» asks for an invoice, not a new deal.
     invoice_object = re.search(

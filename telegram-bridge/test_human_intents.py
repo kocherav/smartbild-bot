@@ -54,6 +54,20 @@ class HumanIntentTests(unittest.TestCase):
         for text, deal in zip(variants, ("990001", "900", "861")):
             with self.subTest(text=text): self.assert_intent(text, h.GET_ECONOMICS, deal)
 
+    def test_add_position_keeps_model_number_and_requires_price_scope(self):
+        intent=h.classify('Добавь в сделку №907 позицию Пульт управления BRC1H52K7, 2 шт, 47000 р.')
+        self.assertEqual(h.ADD_POSITION,intent.name)
+        self.assertEqual('907',intent.deal_id)
+        self.assertIn('BRC1H52K7',intent.target)
+        self.assertEqual(2,intent.fields['quantity'])
+        self.assertEqual(47000,intent.fields['amount'])
+        self.assertIn('price_scope',intent.missing)
+
+    def test_add_position_with_unit_price_is_complete(self):
+        intent=h.classify('Добавь пульт BRC1H52K7 в сделку 907: 2 шт по 47 000 руб')
+        self.assertEqual(47000,intent.fields['unit_price'])
+        self.assertEqual((),intent.missing)
+
     def test_no_business_guess(self):
         for text in ("Доброе утро", "Покажи последние сделки", "Оплати счет"):
             with self.subTest(text=text): self.assertIsNone(h.classify(text))

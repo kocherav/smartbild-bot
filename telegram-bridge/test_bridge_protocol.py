@@ -784,5 +784,14 @@ class ProtocolTest(unittest.TestCase):
         self.assertEqual(4,result["unallocated"][0]["qty"])
         self.assertEqual(400,result["unallocated"][0]["amount"])
 
+    def test_large_proposal_tax_repair_outlives_crm_protection_wait(self):
+        """A 54-row tax repair must not be killed before the CRM's 240s retry window."""
+        completed = mock.Mock(stdout='diagnostic\n{"ok": true, "fingerprint": "fp"}\n')
+        with mock.patch.object(bridge.subprocess, 'run', return_value=completed) as run:
+            result = bridge.run_deal_proposal({'action': 'repair_tax', 'deal_id': '907'})
+        self.assertTrue(result['ok'])
+        self.assertGreater(run.call_args.kwargs['timeout'], 240)
+        self.assertEqual(360, run.call_args.kwargs['timeout'])
+
 
 if __name__ == "__main__": unittest.main()
