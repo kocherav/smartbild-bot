@@ -411,6 +411,39 @@ def main():
         deal = api._call("GET", f"/deal/{spec['deal_id']}")["data"]
         print(json.dumps({"ok": True, "deal": summary(deal)}, ensure_ascii=False))
         return
+    if action == "add_position":
+        deal_id=str(spec['deal_id'])
+        name=" ".join(str(spec.get('name') or '').split())
+        quantity=float(spec.get('quantity') or 0)
+        unit_price=float(spec.get('unit_price') or 0)
+        if not name or quantity <= 0 or unit_price < 0:
+            raise ValueError("нужны наименование, положительное количество и цена за единицу")
+        before=api._call("GET",f"/deal/{deal_id}")["data"]
+        key=name.casefold().replace('ё','е')
+        matches=[row for row in before.get('positions') or []
+                 if " ".join(str((row.get('offer') or {}).get('name') or '').casefold().replace('ё','е').split()) == key]
+        if matches:
+            exact=[row for row in matches if float(row.get('quantity') or 0)==quantity
+                   and abs(float((row.get('price') or {}).get('value') or 0)-unit_price)<0.01]
+            if len(exact)==1:
+                row=exact[0]
+                print(json.dumps({'ok':True,'reused':True,'deal_id':deal_id,'row_id':str(row['id']),
+                                  'offer_id':str((row.get('offer') or {}).get('id')),'name':name,
+                                  'quantity':quantity,'unit_price':unit_price},ensure_ascii=False));return
+            raise ValueError("позиция с таким названием уже есть с другим количеством или ценой")
+        offer_id=api.find_or_create_offer(name,unit_price,kind='material')
+        api.add_position_to_deal(deal_id,offer_id,quantity,unit_price)
+        updated=api._call("GET",f"/deal/{deal_id}")["data"]
+        matches=[row for row in updated.get('positions') or []
+                 if " ".join(str((row.get('offer') or {}).get('name') or '').casefold().replace('ё','е').split()) == key
+                 and float(row.get('quantity') or 0)==quantity
+                 and abs(float((row.get('price') or {}).get('value') or 0)-unit_price)<0.01]
+        if len(matches)!=1:
+            raise ValueError("позиция отправлена, но обратное чтение не подтвердило единственную строку; повтор запрещён")
+        update_cached_deal(updated);row=matches[0]
+        print(json.dumps({'ok':True,'reused':False,'deal_id':deal_id,'row_id':str(row['id']),
+                          'offer_id':str((row.get('offer') or {}).get('id')),'name':name,
+                          'quantity':quantity,'unit_price':unit_price},ensure_ascii=False));return
     if action == "get_cached":
         deals = fetch_all(api)
         deal = next((item for item in deals if str(item.get("id")) == str(spec["deal_id"])), None)

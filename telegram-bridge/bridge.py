@@ -797,6 +797,10 @@ HUMAN_EXECUTOR_CONFIRM_KEYBOARD = {
     'keyboard': [[{'text': '✅ Назначить исполнителя'}], [{'text': '❌ Отмена'}]],
     'resize_keyboard': True, 'one_time_keyboard': True,
 }
+HUMAN_POSITION_CONFIRM_KEYBOARD = {
+    'keyboard': [[{'text': '✅ Добавить позицию'}], [{'text': '❌ Отмена'}]],
+    'resize_keyboard': True, 'one_time_keyboard': True,
+}
 INSTALLER_REPORT_OBJECTS_KEYBOARD = {
     "keyboard": [
         [{"text": "✅ Объекты верны"}],
@@ -11488,6 +11492,17 @@ def is_new_request(text):
     return any(pattern.search(value) for pattern in (DEAL_FIND_THEN_ACT_RE, DEAL_READ_RE, CONTRACT_SUBJECT_RE))
 
 
+def show_human_position_preview(token,chat_id,spec):
+    total=float(spec['quantity'])*float(spec['unit_price'])
+    update_deal_ui_state(chat_id,pending='human_position_confirm',human_intent=spec)
+    send_message(token,chat_id,
+        f"Добавить в сделку №{spec['deal_id']} позицию:\n"
+        f"{spec['name']}\n"
+        f"{spec['quantity']:g} шт. × {bank_money(spec['unit_price'])} ₽ = {bank_money(total)} ₽.\n\n"
+        "Данные ещё не записаны.",HUMAN_POSITION_CONFIRM_KEYBOARD)
+    return True
+
+
 def handle_human_workflow(token,chat_id,text):
     value=str(text or '').strip();state=current_deal_ui_state(chat_id);pending=state.get('pending') or ''
     if value in TOP_LEVEL_NAVIGATION:
@@ -11514,6 +11529,28 @@ def handle_human_workflow(token,chat_id,text):
         update_deal_ui_state(chat_id,pending=None,human_intent=None,human_choices=None,payer_then=None,
                              suspended_payer_deal_id=None,suspended_payer_target=None)
         send_message(token,chat_id,'Действие отменено.',DEALS_KEYBOARD);return True
+    if pending=='human_position_price_scope':
+        saved=state.get('human_intent') or {}
+        if re.search(r'(?i)(?:за|по)\s*(?:1|одну)\s*шт|за\s+штук|за\s+единиц',value):
+            saved['unit_price']=saved.get('amount')
+            return show_human_position_preview(token,chat_id,saved)
+        if re.search(r'(?i)(?:за|на)\s*(?:обе|вс[её]|2\s*шт)',value):
+            saved['unit_price']=float(saved.get('amount') or 0)/float(saved.get('quantity') or 1)
+            return show_human_position_preview(token,chat_id,saved)
+        send_message(token,chat_id,'Уточните: цена за одну штуку или за всё количество?',
+                     {'keyboard':[[{'text':'За 1 шт.'},{'text':'За всё количество'}],[{'text':'❌ Отмена'}]],'resize_keyboard':True})
+        return True
+    if pending=='human_position_confirm':
+        if value!='✅ Добавить позицию':
+            send_message(token,chat_id,'Нажмите кнопку под предпросмотром или отмените.',HUMAN_POSITION_CONFIRM_KEYBOARD);return True
+        saved=state.get('human_intent') or {}
+        result=run_deal_browser({'action':'add_position','deal_id':saved.get('deal_id'),'name':saved.get('name'),
+                                 'quantity':saved.get('quantity'),'unit_price':saved.get('unit_price')},timeout=120)
+        if not result.get('ok'):
+            send_message(token,chat_id,'Позиция не добавлена: '+str(result.get('error')),HUMAN_POSITION_CONFIRM_KEYBOARD);return True
+        update_deal_ui_state(chat_id,pending=None,human_intent=None)
+        prefix='уже была в сделке' if result.get('reused') else 'добавлена и подтверждена обратным чтением Мегаплана'
+        send_message(token,chat_id,f"✅ Позиция {prefix}: {result.get('name')}, {float(result.get('quantity')):g} шт. × {bank_money(result.get('unit_price'))} ₽. Строка {result.get('row_id')}.",DEAL_ACTIONS_KEYBOARD);return True
     if (pending.startswith('human_') and value not in (state.get('human_choices') or {})
             and not value.startswith(('✅','❌','⬅️')) and is_new_request(value)):
         # Context-hop matrix 07.11: «найди сделку … и выстави счёт» typed while the bot
@@ -11629,6 +11666,18 @@ def handle_human_workflow(token,chat_id,text):
             update_deal_ui_state(chat_id,pending='human_economics_deal',human_intent={'name':intent.name})
             send_message(token,chat_id,'По какой сделке рассчитать прибыль и маржу? Укажите номер.');return True
         send_current_profitability(token,chat_id,intent.deal_id);return True
+    if intent.name==human_intents.ADD_POSITION:
+        if not intent.deal_id or not intent.target or not intent.fields.get('quantity') or not intent.fields.get('amount'):
+            send_message(token,chat_id,'Укажите одной фразой номер сделки, наименование, количество в штуках и цену. Например: «Добавь в сделку 907 пульт BRC1H52K7, 2 шт по 47 000 ₽».');return True
+        spec={'deal_id':intent.deal_id,'name':intent.target,
+              'quantity':intent.fields['quantity'],'amount':intent.fields['amount'],
+              'unit_price':intent.fields.get('unit_price')}
+        if 'price_scope' in intent.missing:
+            update_deal_ui_state(chat_id,pending='human_position_price_scope',human_intent=spec)
+            send_message(token,chat_id,f"Для сделки №{intent.deal_id}: {intent.target}, {intent.fields['quantity']:g} шт.\n{bank_money(intent.fields['amount'])} ₽ — цена за одну штуку или за всё количество?",
+                         {'keyboard':[[{'text':'За 1 шт.'},{'text':'За всё количество'}],[{'text':'❌ Отмена'}]],'resize_keyboard':True})
+            return True
+        return show_human_position_preview(token,chat_id,spec)
     if intent.name==human_intents.CREATE_DEAL:
         active = current_deal_ui_state(chat_id)
         if active.get('deal_creation_active') and active.get('deal_create_spec'):
