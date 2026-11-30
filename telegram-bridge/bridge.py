@@ -78,6 +78,10 @@ INSTALLER_APPROVED_REPORTS_FILE = os.path.join(BASE_DIR, "installer_approved_rep
 INSTALLER_APPROVED_REPORTS_DIR = os.path.join(BASE_DIR, "approved_installer_reports")
 INSTALLER_TABLE_ARCHIVE_FILE = os.path.join(BASE_DIR, "installer_table_archive.json")
 INSTALLER_SETTLEMENTS_FILE = os.path.join(BASE_DIR, "installer_settlements.json")
+INSTALLER_FINANCE_SHARED_FILES = (
+    INSTALLER_SETTLEMENTS_FILE,
+    INSTALLER_APPROVED_REPORTS_FILE,
+)
 INSTALLER_OBJECT_DEALS_FILE = os.path.join(BASE_DIR, "installer_object_deals.json")
 EDO_RECIPIENT_CHAT_FILE = os.path.join(BASE_DIR, "edo_recipient_chat_id.txt")
 EDO_DISPATCH_FILE = os.path.join(BASE_DIR, "edo_dispatch_registry.json")
@@ -11651,7 +11655,8 @@ def main():
     # This ledger is read by the finance process under a named directory ACL.
     # Atomic replacement used to collapse the ACL mask to zero; the owner can
     # safely restore read access without changing ledger contents.
-    durable_json.restore_shared_read_mask(INSTALLER_SETTLEMENTS_FILE)
+    for shared_file in INSTALLER_FINANCE_SHARED_FILES:
+        durable_json.restore_shared_read_mask(shared_file)
     interrupted_operations = WorkflowStore(WORKFLOW_DB_FILE).recover()
     env = load_env()
     token = env["TELEGRAM_BOT_TOKEN"]
