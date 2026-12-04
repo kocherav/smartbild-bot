@@ -1,5 +1,6 @@
 """Incremental adapter around existing business functions, not an AI router."""
 from functools import wraps
+import hashlib
 import effect_runner
 
 # Only calls that write business entities. Generation/read/cache calls remain
@@ -68,6 +69,16 @@ def decorate(namespace, name, fn, actions):
         if name == 'run_create_megaplan_deal' and ctx.state.get('pending') != 'deal_create_confirm':
             return {'ok':False,'no_effect':True,'error':'Создание возможно только после итогового просмотра черновика.'}
         target = {key: str(spec[key]) for key in ('deal_id', 'report_id', 'invoice_id', 'id','source_digest') if spec.get(key) is not None}
+        if name == 'run_create_megaplan_deal':
+            # A create has no deal_id yet, but it still needs an object identity.
+            # Using {} made every deal creation in the whole chat the same object:
+            # one unrelated uncertain operation then blocked all future deals.
+            # Bind the guard to the reviewed client + exact draft instead. The
+            # same draft remains exactly-once; another deal is independent.
+            target = {
+                'client_id': str(spec.get('client_id') or spec.get('client_name') or ''),
+                'draft': hashlib.sha256(effect_runner.dump(spec).encode()).hexdigest(),
+            }
         payload = {'args': list(args), 'kwargs': kwargs}
         intent = ctx.state.get('_confirmation_id') or ctx.update_id
         return effect_runner.execute(namespace['WorkflowStore'](namespace['WORKFLOW_DB_FILE']),
