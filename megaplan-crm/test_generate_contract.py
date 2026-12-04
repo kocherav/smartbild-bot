@@ -1,10 +1,26 @@
 import unittest
 from docx import Document
 
-from generate_contract import TEMPLATE, compact_signature_tables, compact_specification_table, contract_data, contract_filename_stem, format_appendix_heading, is_full_person_name, replace_in_runs, safe_filename_stem, subject_for_body, subject_for_title, truncate_filename_utf8
+from generate_contract import TEMPLATE, compact_signature_tables, compact_specification_table, contract_data, contract_filename_stem, data_fingerprint, format_appendix_heading, is_full_person_name, replace_in_runs, safe_filename_stem, subject_for_body, subject_for_title, truncate_filename_utf8
 
 
 class ContractFilenameTests(unittest.TestCase):
+    def test_fingerprint_ignores_payer_runtime_presence_but_tracks_legal_details(self):
+        data = {
+            "deal_id": "908",
+            "payer": {
+                "id": "1003023", "name": 'ООО "МК"', "inn": "7700000000",
+                "contractor": {"responsibles": [{"lastOnline": {"value": "first"}}]},
+            },
+            "positions": [],
+        }
+        seller = {"id": "cliwell", "name": "ООО «КЛИВЭЛ»"}
+        first = data_fingerprint(data, seller)
+        data["payer"]["contractor"]["responsibles"][0]["lastOnline"]["value"] = "second"
+        self.assertEqual(first, data_fingerprint(data, seller))
+        data["payer"]["inn"] = "7700000001"
+        self.assertNotEqual(first, data_fingerprint(data, seller))
+
     def test_discounted_contract_uses_net_unit_price(self):
         deal={'id':'1','payer':{},'price':{'value':1500},'positions':[{'name':'Example','quantity':2,'price':{'value':1000},'sum':{'value':1500},'discount':{'value':25}}]}
         data=contract_data(deal,{})

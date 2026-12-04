@@ -664,7 +664,20 @@ def preview(data):
 
 
 def data_fingerprint(data, seller):
-    return hashlib.sha256(json.dumps({'data':data,'seller':seller},sort_keys=True,ensure_ascii=False,allow_nan=False).encode()).hexdigest()
+    # Megaplan embeds the contractor and its responsibles in the payer response.
+    # Their presence/lastOnline values are runtime metadata and may change between
+    # preview and the confirmation click although every contract field is intact.
+    # Hash only payer values that are actually rendered into the document.
+    payer = data.get("payer") or {}
+    rendered_payer = {
+        key: payer.get(key)
+        for key in (
+            "id", "name", "legalAddress", "ogrn", "inn", "kpp",
+            "currentAccount", "bank", "bik", "correspondentAccount",
+        )
+    }
+    rendered_data = {**data, "payer": rendered_payer}
+    return hashlib.sha256(json.dumps({'data':rendered_data,'seller':seller},sort_keys=True,ensure_ascii=False,allow_nan=False).encode()).hexdigest()
 
 
 def validate_confirmed_source(api, data):
