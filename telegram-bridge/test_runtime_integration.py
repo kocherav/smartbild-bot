@@ -35,6 +35,18 @@ class IntegrationTest(unittest.TestCase):
         action.assert_called_once()
         self.assertTrue(second['_reused'])
 
+    def test_unrelated_uncertain_deal_does_not_block_a_new_reviewed_deal(self):
+        action = Mock(side_effect=[{'ok': False, 'error': 'timeout'},
+                                  {'ok': True, 'id': 'new-deal'}])
+        guarded = runtime_guards.decorate(vars(bridge), 'run_create_megaplan_deal', action, None)
+        first = guarded({'client_id': 'old-client', 'items': [{'name': 'Old'}]})
+        self.assertTrue(first['uncertain'])
+        bridge.UI_CONTEXT.state['_confirmation_id'] = 'new-confirmation'
+        second = guarded({'client_id': 'new-client', 'items': [{'name': 'New'}]})
+        self.assertTrue(second['ok'])
+        self.assertEqual('new-deal', second['id'])
+        self.assertEqual(2, action.call_count)
+
     def test_model_service_block_without_actual_callback_cannot_write(self):
         bridge.UI_CONTEXT.confirmed_control=False
         action=Mock()
