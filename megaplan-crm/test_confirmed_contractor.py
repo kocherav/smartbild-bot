@@ -1,5 +1,9 @@
+import json
+import os
+import tempfile
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
+import megaplan_api
 from megaplan_api import MegaplanAPI
 
 
@@ -50,23 +54,24 @@ class SearchMergesProjections(unittest.TestCase):
         names = {str(m['id']): m.get('name') for m in found}
         self.assertEqual('Архитектурное бюро Сергея Ларичева', names['1003030'])
 
-    def test_employee_is_a_valid_deal_client_and_shared_first_name_is_not_enough(self):
+    def test_employee_name_resolves_to_existing_human_client_and_shared_first_name_is_not_enough(self):
         api = object.__new__(MegaplanAPI)
         borisik = {'id': 1003074, 'contentType': 'ContractorCompany', 'name': 'ИП Борисик Сергей Борисович'}
-        derevyanko = {'id': 1000010, 'contentType': 'Employee', 'name': 'Деревянко Сергей',
+        derevyanko = {'id': 1000142, 'contentType': 'ContractorHuman',
                       'firstName': 'Сергей', 'lastName': 'Деревянко', 'middleName': 'Владимирович'}
 
         def call(method, path, params):
-            return {'data': [derevyanko] if path == '/employee/search' else [borisik]}
+            return {'data': [borisik]}
 
         api._call = call
-        found = api.search_contractors('Деревянко Сергей')
-        self.assertEqual([('1000010', 'employee')],
-                         [(str(item['id']), item['_contractor_kind']) for item in found])
-
-    def test_employee_content_type_is_used_in_deal_payload(self):
-        api = object.__new__(MegaplanAPI)
-        api._call = Mock(return_value={'data': {'id': '909'}})
-        api.create_deal_with_positions('1000010', 'employee', [], description='Монтаж')
-        payload = api._call.call_args.kwargs['json_body']
-        self.assertEqual({'contentType': 'Employee', 'id': '1000010'}, payload['contractor'])
+        fd, path = tempfile.mkstemp(suffix='.json'); os.close(fd)
+        try:
+            with open(path, 'w', encoding='utf-8') as target:
+                json.dump([{'id': '740', 'contractor': derevyanko},
+                           {'id': '741', 'contractor': {'id': 1000748, 'contentType': 'ContractorCompany'}}], target)
+            with patch.object(megaplan_api, 'DEAL_BROWSER_CACHE', path):
+                found = api.search_contractors('Деревянко Сергей')
+            self.assertEqual([('1000142', 'human')],
+                             [(str(item['id']), item['_contractor_kind']) for item in found])
+        finally:
+            os.unlink(path)

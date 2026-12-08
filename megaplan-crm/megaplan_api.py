@@ -351,8 +351,7 @@ class MegaplanAPI:
         directly in Мегаплан later if it matters for this client."""
         preferred_endpoint = "/contractorCompany" if kind == "company" else "/contractorHuman"
         endpoints = (preferred_endpoint,
-                     "/contractorHuman" if preferred_endpoint == "/contractorCompany" else "/contractorCompany",
-                     "/employee")
+                     "/contractorHuman" if preferred_endpoint == "/contractorCompany" else "/contractorCompany")
         needle = comparable_contractor_name(name)
         token_needle = comparable_contractor_tokens(name)
         meaningful_needle = meaningful_contractor_tokens(name)
@@ -377,7 +376,6 @@ class MegaplanAPI:
                         match["_contractor_kind"] = (
                             "company" if actual_type == "ContractorCompany" else
                             "human" if actual_type == "ContractorHuman" else
-                            "employee" if actual_type == "Employee" else
                             ("company" if endpoint == "/contractorCompany" else "human")
                         )
                         # Both Megaplan search endpoints can return both
@@ -389,6 +387,25 @@ class MegaplanAPI:
                         known = matches_by_id.get(str(match["id"]), {})
                         matches_by_id[str(match["id"])] = {
                             **known, **{k: v for k, v in match.items() if v not in (None, "", [], {})}}
+        # Megaplan's contractor search is incomplete for some old, still valid
+        # client cards (real case: ContractorHuman 1000142 is used by deals 589,
+        # 660 and 740 but /contractorHuman/search?q=Деревянко omits it).  The deal
+        # cache is a read-back of actual CRM deals, so its contractor projections
+        # are valid candidates and prevent both a false "not found" and a duplicate.
+        try:
+            with open(DEAL_BROWSER_CACHE, encoding="utf-8") as source:
+                cached_deals = json.load(source)
+        except (OSError, ValueError, json.JSONDecodeError):
+            cached_deals = []
+        for cached_deal in cached_deals:
+            match = dict(cached_deal.get("contractor") or {})
+            actual_type = str(match.get("contentType") or "")
+            if match.get("id") is None or actual_type not in ("ContractorCompany", "ContractorHuman"):
+                continue
+            match["_contractor_kind"] = "company" if actual_type == "ContractorCompany" else "human"
+            known = matches_by_id.get(str(match["id"]), {})
+            matches_by_id[str(match["id"])] = {
+                **known, **{k: v for k, v in match.items() if v not in (None, "", [], {})}}
         matches = list(matches_by_id.values())
         comparable_matches = []
         for m in matches:
@@ -402,7 +419,7 @@ class MegaplanAPI:
                 meaningful_needle and meaningful_candidate and
                 (meaningful_needle <= meaningful_candidate or meaningful_candidate <= meaningful_needle)
             )
-            if ((needle and (needle in candidate or candidate in needle)) or
+            if ((needle and candidate and (needle in candidate or candidate in needle)) or
                     (token_needle and token_needle == token_candidate) or
                     meaningful_match):
                 comparable_matches.append(m)
@@ -671,11 +688,7 @@ class MegaplanAPI:
         from position_types import prepare_offer
         for item in positions:
             prepare_offer(self, item["offer_id"], item.get("kind"))
-        content_type = {
-            "company": "ContractorCompany",
-            "human": "ContractorHuman",
-            "employee": "Employee",
-        }.get(contractor_kind)
+        content_type = {"company": "ContractorCompany", "human": "ContractorHuman"}.get(contractor_kind)
         if not content_type:
             raise ValueError("Неизвестный тип клиента сделки")
         payload = {
