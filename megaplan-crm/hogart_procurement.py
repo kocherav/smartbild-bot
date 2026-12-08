@@ -9,6 +9,7 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 import sys
 import math
 from datetime import datetime, timezone
@@ -23,6 +24,28 @@ from hogart_api import HogartAPI, HogartAPIError
 
 JOURNAL_FILE = os.path.join(BASE_DIR, "hogart_order_journal.json")
 LOCK_FILE = JOURNAL_FILE + ".lock"
+
+
+def _exact_product_from_name(entry, api):
+    """Resolve an untagged material only by an exact Hogart article in its name.
+
+    Deals can be created from an owner-stated price, so their ledger legitimately
+    has no supplier metadata.  The former code silently skipped such rows even
+    when the product model was present verbatim.  Fuzzy matches are deliberately
+    forbidden here: a supplier order is safe only when Hogart returns the exact
+    article token embedded in the deal position.
+    """
+    if entry.get("supplier") or entry.get("position_type") == "work":
+        return None
+    tokens = re.findall(r"(?i)(?=[A-Z0-9/-]*\d)[A-Z0-9][A-Z0-9/-]{4,}", str(entry.get("name") or ""))
+    for token in dict.fromkeys(tokens):
+        products = api.search_products(keyword=token)
+        exact = next((product for product in products
+                      if str(product.get("article") or "").strip().casefold() == token.casefold()), None)
+        if exact and exact.get("id"):
+            return {"supplier": "hogart", "supplier_sku": token,
+                    "supplier_product_id": str(exact["id"])}
+    return None
 
 
 def _load_journal():
@@ -45,6 +68,9 @@ def _save_journal(data):
 def order_items(entries, api):
     result = []
     for entry in entries:
+        discovered = _exact_product_from_name(entry, api)
+        if discovered:
+            entry.update(discovered)
         if entry.get("supplier") != "hogart" and entry.get("price_source") != "hogart":
             continue
         sku = str(entry.get("supplier_sku") or entry.get("hogart_sku") or "").strip()
@@ -80,7 +106,13 @@ def ensure_order(deal_id, status, dry_run=False, api=None):
     if normalized != "закупка":
         return {"ok": True, "skipped": True, "reason": "status_not_procurement"}
     api = api or HogartAPI()
-    items = order_items(deal_ledger.load(str(deal_id)), api)
+    entries = deal_ledger.load(str(deal_id))
+    before = json.dumps(entries, sort_keys=True, ensure_ascii=False)
+    items = order_items(entries, api)
+    # Persist exact supplier identity for subsequent register exports and retries.
+    # A dry run is read-only by contract.
+    if not dry_run and json.dumps(entries, sort_keys=True, ensure_ascii=False) != before:
+        deal_ledger.save(str(deal_id), entries)
     if not items:
         return {"ok": True, "skipped": True, "reason": "no_hogart_items"}
     public_items = [{"productId": item["productId"], "amount": item["amount"]} for item in items]
