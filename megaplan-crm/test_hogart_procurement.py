@@ -19,6 +19,16 @@ class FakeAPI:
         return {"id": 55, "number": "ORD-55"}
 
 
+class CatalogAPI(FakeAPI):
+    def search_products(self, keyword=None):
+        catalog = {
+            "3U70S2SR5FA": [{"id": "outside", "article": "3U55S2SR5FA"},
+                              {"id": "outside-70", "article": "3U70S2SR5FA"}],
+            "AS25SS1HRA-M": [{"id": "inside-25", "article": "AS25SS1HRA-M"}],
+        }
+        return catalog.get(keyword, [])
+
+
 class HogartProcurementTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -96,6 +106,26 @@ class HogartProcurementTest(unittest.TestCase):
             "supplier": "hogart", "supplier_sku": "HSU-07", "supplier_product_id": "701",
         }], FakeAPI())
         self.assertEqual(3, items[0]["amount"])
+
+    def test_untagged_products_are_resolved_by_exact_article_in_name(self):
+        entries = [
+            {"name": "Наружный блок Haier 3U70S2SR5FA", "qty": 1,
+             "position_type": "product", "price_source": "user_stated"},
+            {"name": "Внутренний блок Haier AS25SS1HRA-M", "qty": 3,
+             "position_type": "product", "price_source": "user_stated"},
+        ]
+        items = hp.order_items(entries, CatalogAPI())
+        self.assertEqual(
+            [{"productId": "outside-70", "amount": 1, "sku": "3U70S2SR5FA",
+              "name": "Наружный блок Haier 3U70S2SR5FA"},
+             {"productId": "inside-25", "amount": 3, "sku": "AS25SS1HRA-M",
+              "name": "Внутренний блок Haier AS25SS1HRA-M"}], items)
+        self.assertEqual("hogart", entries[0]["supplier"])
+
+    def test_similar_but_not_exact_article_is_not_ordered(self):
+        entries = [{"name": "Наружный блок Haier 3U70S2SR5FX", "qty": 1,
+                    "position_type": "product", "price_source": "user_stated"}]
+        self.assertEqual([], hp.order_items(entries, CatalogAPI()))
 
 
 if __name__ == "__main__":
