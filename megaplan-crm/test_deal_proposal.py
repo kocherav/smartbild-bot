@@ -49,6 +49,20 @@ class ProposalTests(unittest.TestCase):
         d['positions'][0]['quantity'] = 2.75
         self.assertEqual(kp.snapshot(d)['rows'][0]['qty'], '2.75')
 
+    def test_human_contractor_name_is_accepted_from_real_crm_shape(self):
+        d = example()
+        d['contractor'] = {
+            'id': '1000142', 'contentType': 'ContractorHuman',
+            'firstName': 'Сергей', 'lastName': 'Деревянко',
+            'middleName': 'Владимирович', 'name': None,
+        }
+        self.assertEqual(kp.snapshot(d)['client'], 'Деревянко Сергей Владимирович')
+
+    def test_client_without_company_name_or_person_name_is_rejected(self):
+        d = example(); d['contractor'] = {'id': '1000142', 'contentType': 'ContractorHuman'}
+        with self.assertRaisesRegex(ValueError, 'не указан клиент'):
+            kp.snapshot(d)
+
     def test_mismatch_rejected(self):
         d = example(); d['price']['value'] = 123
         with self.assertRaisesRegex(ValueError, 'не совпадают'):

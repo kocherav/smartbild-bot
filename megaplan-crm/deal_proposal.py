@@ -46,6 +46,24 @@ def num(n, precision=2):
     return f'{value:,.{precision}f}'.replace(',', ' ').replace('.', ',')
 
 
+def contractor_display_name(contractor):
+    """Return a public CRM client name for companies and people.
+
+    Megaplan exposes company names in ``name``, while ContractorHuman cards use
+    separate surname/name/patronymic fields.  Treating only ``name`` as proof of
+    a linked client made every proposal for a person fail after a valid preview.
+    """
+    contractor = contractor or {}
+    company = ' '.join(str(contractor.get('name') or '').split())
+    if company:
+        return company
+    return ' '.join(
+        ' '.join(str(contractor.get(field) or '').split())
+        for field in ('lastName', 'firstName', 'middleName')
+        if str(contractor.get(field) or '').strip()
+    )
+
+
 def snapshot(deal, units=None, taxes=None):
     """Whitelist public fields. row.sum already includes the CRM discount."""
     units, taxes = units or {}, taxes or {}
@@ -73,7 +91,7 @@ def snapshot(deal, units=None, taxes=None):
     total = money(deal.get('price'))
     if sum(dec(r['total']) for r in rows) != total:
         raise ValueError('Суммы позиций не совпадают с итогом сделки. КП не сформировано')
-    client = (deal.get('contractor') or {}).get('name')
+    client = contractor_display_name(deal.get('contractor'))
     if not client:
         raise ValueError('В сделке не указан клиент')
     return {'deal_id': str(deal['id']), 'client': str(client),
