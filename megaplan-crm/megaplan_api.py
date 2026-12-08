@@ -351,7 +351,8 @@ class MegaplanAPI:
         directly in Мегаплан later if it matters for this client."""
         preferred_endpoint = "/contractorCompany" if kind == "company" else "/contractorHuman"
         endpoints = (preferred_endpoint,
-                     "/contractorHuman" if preferred_endpoint == "/contractorCompany" else "/contractorCompany")
+                     "/contractorHuman" if preferred_endpoint == "/contractorCompany" else "/contractorCompany",
+                     "/employee")
         needle = comparable_contractor_name(name)
         token_needle = comparable_contractor_tokens(name)
         meaningful_needle = meaningful_contractor_tokens(name)
@@ -376,6 +377,7 @@ class MegaplanAPI:
                         match["_contractor_kind"] = (
                             "company" if actual_type == "ContractorCompany" else
                             "human" if actual_type == "ContractorHuman" else
+                            "employee" if actual_type == "Employee" else
                             ("company" if endpoint == "/contractorCompany" else "human")
                         )
                         # Both Megaplan search endpoints can return both
@@ -396,10 +398,13 @@ class MegaplanAPI:
             candidate = comparable_contractor_name(m_name)
             token_candidate = comparable_contractor_tokens(m_name)
             meaningful_candidate = meaningful_contractor_tokens(m_name)
+            meaningful_match = bool(
+                meaningful_needle and meaningful_candidate and
+                (meaningful_needle <= meaningful_candidate or meaningful_candidate <= meaningful_needle)
+            )
             if ((needle and (needle in candidate or candidate in needle)) or
                     (token_needle and token_needle == token_candidate) or
-                    (meaningful_needle and meaningful_candidate and
-                     bool(meaningful_needle & meaningful_candidate))):
+                    meaningful_match):
                 comparable_matches.append(m)
         return comparable_matches
 
@@ -666,7 +671,13 @@ class MegaplanAPI:
         from position_types import prepare_offer
         for item in positions:
             prepare_offer(self, item["offer_id"], item.get("kind"))
-        content_type = "ContractorCompany" if contractor_kind == "company" else "ContractorHuman"
+        content_type = {
+            "company": "ContractorCompany",
+            "human": "ContractorHuman",
+            "employee": "Employee",
+        }.get(contractor_kind)
+        if not content_type:
+            raise ValueError("Неизвестный тип клиента сделки")
         payload = {
             "contentType": "Deal",
             "program": {"contentType": "Program", "id": str(program_id)},
