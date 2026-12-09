@@ -337,22 +337,36 @@ class QuickActionJourneys(HumanJourneyCase, unittest.TestCase):
         stand = self.play(journey, setup=office)
         self.assertEqual(0, len(stand.model.prompts), 'Список сделок по фразе не должен уходить в ИИ')
 
-    def test_search_result_opens_full_invoice_preview_in_one_action(self):
+    def test_search_result_card_retrieves_existing_invoice_without_creating_one(self):
         def journey(person):
-            yield say('Покажи 1 сделку с Альфа Климат')
-            person.sees_button('🧾 Запросить общий счёт №990002',
-                               expected='У найденной сделки есть прямое продолжение к предпросмотру счёта')
-            yield press('🧾 Запросить общий счёт №990002')
-            person.sees('Выставить общий счёт по сделке №990002?',
-                        'Дата:', dt.date.today().strftime('%d.%m.%Y'), 'Плательщик:', 'Сумма:',
-                        expected='Одно нажатие открыло безопасный предпросмотр общего счёта')
-            person.sees_button('✅ Выставить общий счёт',
-                               expected='Хозяйственная запись остаётся за отдельным подтверждением')
+            yield press('🤝 Сделки')
+            yield press('🔎 Найти сделку')
+            yield say('Альфа Климат')
+            # The fixture has the existing invoice on 990001; select it from a
+            # multi-result search, then use the card's read-only action.
+            person.sees_button('№990001 · Кондиционирование офиса на Тверской')
+            yield press('№990001 · Кондиционирование офиса на Тверской')
+            yield press('📥 Получить счёт')
+            person.got_document('Счёт', expected='Получен существующий PDF без выставления нового счёта')
 
         stand = self.play(journey, setup=office)
-        self.assertEqual(2, stand.receipt()['actions'],
-                         'один поиск и одно действие от результата до предпросмотра')
-        self.assertEqual([], stand.crm.writes, 'Предпросмотр не создаёт счёт')
+        self.assertEqual(5, stand.receipt()['actions'],
+                         'меню, поиск, запрос, открытие карточки и получение PDF')
+        self.assertEqual([], stand.crm.writes, 'Получение существующего счёта не создаёт запись')
+        self.assertEqual(0, len(stand.model.prompts))
+
+    def test_search_result_opens_deal_card_with_actions(self):
+        def journey(person):
+            yield press('🤝 Сделки')
+            yield press('🔎 Найти сделку')
+            yield say('вентиляция склада в Химках')
+            person.sees_button('№990002 · Вентиляция склада')
+            yield press('№990002 · Вентиляция склада')
+            person.sees('Сделка №990002', 'Химки', expected='Поиск открыл карточку сделки')
+            person.sees_button('🧾 Выставить счёт', expected='Карточка содержит меню действий')
+
+        stand = self.play(journey, setup=office)
+        self.assertEqual([], stand.crm.writes)
         self.assertEqual(0, len(stand.model.prompts))
 
     def test_recent_deals_can_be_limited_to_a_client_and_reopened(self):

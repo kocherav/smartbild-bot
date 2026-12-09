@@ -3711,13 +3711,10 @@ def deal_essence(deal, limit=90):
 
 
 def deal_selection_keyboard(deals):
-    rows = [
-        [
-            {"text": f"№{d['id']} · {deal_essence(d, 38)}"},
-            {"text": f"🧾 Запросить общий счёт №{d['id']}"},
-        ]
-        for d in deals
-    ]
+    # Search results are read-only navigation. Invoice operations are available
+    # only after opening the card, where the user can distinguish retrieval from
+    # issuing a new invoice.
+    rows = [[{"text": f"№{d['id']} · {deal_essence(d, 38)}"}] for d in deals]
     rows.append([{"text": "⬅️ К списку сделок"}, {"text": "⬅️ Главное меню"}])
     return {"keyboard": rows, "resize_keyboard": True, "one_time_keyboard": True}
 
