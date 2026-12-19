@@ -11439,7 +11439,15 @@ def send_deal_payment_summary(token, chat_id, deal_id):
 def has_explicit_deal_economics(text):
     """Return true when a typed spec carries user-owned sale and cost data."""
     value = str(text or '')
-    amounts = re.findall(r'(?<!\w)\d[\d\s]*(?:[.,]\d+)?\s*(?:₽|руб(?:\.|л(?:ей|я)?)?)', value, re.I)
+    # People commonly dictate/type prices as ``45000 р`` (and Telegram voice
+    # transcription often produces ``р.``), not only as ``руб.`` or ``₽``.
+    # This gate decides whether the text is the authoritative deal draft, so a
+    # narrow currency list silently drops the creation context and sends the
+    # next turn to the generic existing-deal flow.
+    amounts = re.findall(
+        r'(?<!\w)\d[\d\s]*(?:[.,]\d+)?\s*(?:₽|р\.?|руб(?:\.|л(?:ей|я)?)?)',
+        value, re.I,
+    )
     return len(amounts) >= 2 and bool(re.search(r'(?i)\b(?:закуп\w*|себестоим\w*)\b', value))
 
 
@@ -12595,6 +12603,7 @@ def main():
         hogart_fired_this_message = False
         forced_hogart_refresh = False
         catalog_fired_this_message = False
+        forced_creation_protocol = False
         for _ in range(0 if supplier_invoice_mode or creation_document_mode or invoice_task_mode else 5):
             bypass_catalog = (creation_state.get("deal_creation_active") and typed_creation_spec
                               and has_explicit_deal_economics(typed_creation_spec))
@@ -12631,6 +12640,27 @@ def main():
                     "данные из истории. Предыдущие результаты использовать запрещено. "
                     "Выведи сейчас подходящую команду HOGART_SEARCH или DAICHI_SEARCH для свежей проверки."
                 ))
+                continue
+            if (bypass_catalog and not CREATE_MEGAPLAN_DEAL_RE.search(reply)
+                    and not forced_creation_protocol):
+                # The typed draft is already authoritative and the explicit
+                # creation wizard is active. A model answer without the marker
+                # is not a user-facing next step: without this bounded retry it
+                # can ask for an existing deal number and strand a new deal in
+                # the wrong workflow. Keep one corrective round, then let the
+                # normal invalid/missing-spec guards handle a genuine failure.
+                forced_creation_protocol = True
+                print(f"{LOG_PREFIX} creation protocol missing; forcing structured continuation")
+                reply = ask_current_model(
+                    "КОНТРОЛЬ ПРОТОКОЛА СОЗДАНИЯ: в предыдущем ответе не было "
+                    "CREATE_MEGAPLAN_DEAL_BEGIN/END, поэтому ничего не произошло. "
+                    "Это активный мастер новой сделки; НЕ спрашивай номер существующей "
+                    "сделки и не переключайся на поиск. Используй сохранённые название, "
+                    "клиента и авторитетную текстовую спецификацию. Верни сейчас только "
+                    "проверяемый блок CREATE_MEGAPLAN_DEAL_BEGIN/END со всеми позициями, "
+                    "количествами, ценами продажи и себестоимостью. Запись в CRM всё равно "
+                    "будет запрещена до предпросмотра и кнопки подтверждения."
+                )
                 continue
             if STALL_RE.search(reply):
                 print(f"{LOG_PREFIX} detected a search stall - forcing one corrective round: {reply[:200]!r}")

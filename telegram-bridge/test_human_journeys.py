@@ -355,6 +355,40 @@ class DealCreationJourneys(HumanJourneyCase, unittest.TestCase):
         self.assertIn(created[0]['spec'].get('tax_mode'), ('none', '22', '5'))
         self.assertEqual(132000, sum(i['qty'] * i['unit_price'] for i in created[0]['spec']['items']))
 
+    def test_creation_recovers_when_first_model_reply_omits_protocol(self):
+        """A terse human spec must stay in the new-deal wizard after a model miss."""
+        block = ('CREATE_MEGAPLAN_DEAL_BEGIN\n'
+                 '{"client_name":"ООО «Альфа Климат»",'
+                 '"description":"Сплиты Haier для Альфа Климат",'
+                 '"items":[{"name":"Haier AS25","qty":3,"unit_price":45000,"cost_material":30000},'
+                 '{"name":"Монтаж сплит-систем","qty":3,"unit_price":12000,"cost_work":6000}]}\n'
+                 'CREATE_MEGAPLAN_DEAL_END')
+
+        def journey(person):
+            yield press('🤝 Сделки')
+            yield press('➕ Создать сделку')
+            yield say('сплиты haier для альфа климат')
+            yield say('ооо альфа климат')
+            yield press('Клиент ID 501 — ООО «Альфа Климат»')
+            # The ``р`` shorthand is the real QA input that previously lost the
+            # typed draft before it reached the model context.
+            yield say('haier AS25 — 3 шт по 45000 р, закупка 30000 р/шт\n'
+                      'монтаж сплит-систем — 3 работы по 12000 р, себестоимость 6000 р/работа')
+            person.sees('Проверьте новую сделку', 'Haier AS25', '171 000,00',
+                        expected='После пропуска протокола показан предпросмотр новой сделки')
+            person.check('До подтверждения CRM не изменена', person.stand.crm.writes,
+                         not person.stand.crm.writes)
+
+        stand = self.play(
+            journey,
+            setup=office,
+            # First answer is deliberately a generic existing-deal question;
+            # the bounded protocol retry must request the structured block.
+            model_rules=[('КОНТРОЛЬ ПРОТОКОЛА СОЗДАНИЯ', block)],
+        )
+        self.assertEqual([], [w for w in stand.crm.writes if w['script'] == 'megaplan_api'])
+        self.assertGreaterEqual(stand.receipt()['model_prompts'], 2)
+
     def test_cancel_deal_creation_creates_nothing(self):
         def journey(person):
             yield press('🤝 Сделки')
