@@ -10198,6 +10198,34 @@ def create_and_send_full_invoice(token, chat_id, deal_id, keyboard=INVOICE_MENU_
         preview=run_contract_invoice({'action':'preview_full','deal_id':str(deal_id)})
     if not preview.get('ok'):
         send_message(token,chat_id,'Счёт не подготовлен: '+invoice_error_text(preview.get('error')),keyboard); return False
+    # A stale/reopened confirmation screen must not issue the same full invoice
+    # twice.  Read the current invoices before the write and reuse an exact
+    # same-day match.  This is deliberately stricter than "latest invoice": a
+    # stage invoice or a different specification must never be treated as the
+    # requested full invoice.
+    existing = run_contract_invoice({'action': 'list', 'deal_id': str(deal_id)})
+    expected_date = str(preview.get('invoice_date') or '')
+    expected_date_display = ''
+    if expected_date:
+        try:
+            expected_date_display = datetime.strptime(expected_date, '%Y-%m-%d').strftime('%d.%m.%Y')
+        except ValueError:
+            expected_date_display = expected_date
+    expected_lines = [str(row.get('name') or '') for row in preview.get('rows') or []]
+    expected_total = Decimal(str(preview.get('total') or '0')).quantize(Decimal('0.01'))
+    duplicate = next((invoice for invoice in (existing.get('invoices') or [])
+                      if str(invoice.get('date') or '') == expected_date_display
+                      and int(invoice.get('rows_count') or 0) == len(expected_lines)
+                      and [str(line) for line in invoice.get('lines') or []] == expected_lines
+                      and Decimal(str(invoice.get('sum') or '0')).quantize(Decimal('0.01')) == expected_total), None)
+    if duplicate:
+        send_message(token, chat_id,
+                     f"Общий счёт №{duplicate.get('number') or duplicate.get('id')} уже выставлен сегодня; повторно не создаю.",
+                     keyboard)
+        update_deal_ui_state(chat_id, invoice_full_preview=None)
+        send_megaplan_invoice_by_id(token, chat_id, duplicate['id'], keyboard, deal_id,
+                                    expected_date=expected_date)
+        return str(duplicate['id'])
     result = run_contract_invoice({"action": "create_full", "deal_id": str(deal_id),'expected_fingerprint':preview.get('fingerprint'),
         'reconcile_total': preview.get('total'), 'reconcile_lines': [row.get('name') for row in preview.get('rows') or []],
         'reconcile_confirmed_at': datetime.now(timezone.utc).isoformat()})
@@ -11514,6 +11542,13 @@ def show_human_position_preview(token,chat_id,spec):
 
 def handle_human_workflow(token,chat_id,text):
     value=str(text or '').strip();state=current_deal_ui_state(chat_id);pending=state.get('pending') or ''
+    # A person may start in «Найти сделку» and then describe the already issued
+    # invoice they need.  The search screen is an explicit read-only context;
+    # do not let the broad invoice intent turn the invoice number into a deal
+    # number and open the invoice-creation flow.
+    if pending in ('search_any', 'search_client', 'search_address') and re.search(r'(?i)сч[её]т', value):
+        update_deal_ui_state(chat_id, pending=None)
+        return find_and_send_megaplan_invoice(token, chat_id, value)
     if value in TOP_LEVEL_NAVIGATION:
         if pending.startswith('human_') or state.get('find_then_act'):
             intent=state.get('human_intent') or {}

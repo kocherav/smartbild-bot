@@ -198,6 +198,34 @@ class PayerEdgeCases(HumanJourneyCase, unittest.TestCase):
 
 
 class InvoiceEdgeCases(HumanJourneyCase, unittest.TestCase):
+    def test_invoice_request_inside_deal_search_stays_read_only(self):
+        """QA-503FCC465991DEA3B789: invoice number is not a deal number."""
+        def journey(person):
+            yield press('🤝 Сделки')
+            yield press('🔎 Найти сделку')
+            yield say('Найдите сделку клиента «Альфа Климат» по офису на Тверской, для которой выставлен счёт №311')
+            person.got_document('Счёт №311', expected='Поиск существующего счёта завершился PDF')
+            person.not_sees('Какой счёт выставить', 'Сделка №311 не найдена',
+                            expected='Номер счёта не попал в сценарий создания')
+        stand = self.play(journey, setup=office)
+        self.assertEqual([], stand.crm.writes)
+
+    def test_reopening_same_full_invoice_preview_does_not_create_duplicate(self):
+        """A repeated confirmation reuses the same-day full invoice read-only."""
+        def journey(person):
+            yield say('Выстави счёт по сделке 990001')
+            yield press('📋 Общий счёт по спецификации')
+            yield press('✅ Выставить общий счёт')
+            yield press('🤝 Сделки')
+            yield press('⭐ Текущая сделка')
+            yield press('🧾 Выставить счёт')
+            yield press('📋 Общий счёт по спецификации')
+            yield press('✅ Выставить общий счёт')
+            person.sees('уже выставлен', expected='Повторный полный счёт не создан')
+            person.got_document('Счёт', expected='Переиспользован PDF существующего счёта')
+        stand = self.play(journey, setup=office)
+        self.assertEqual(1, len(writes(stand, 'create_full')))
+
     def test_find_existing_invoice_from_money_by_number_client_and_object(self):
         """IDEA-C00D8A4D: the manager starts where invoices are expected — Money."""
         def journey(person):
