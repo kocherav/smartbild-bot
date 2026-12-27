@@ -147,6 +147,18 @@ class UnsupportedInputJourneys(HumanJourneyCase, unittest.TestCase):
         self.play(journey, setup=office, model_rules=[('серверной', ' ')])
 
 class PayerEdgeCases(HumanJourneyCase, unittest.TestCase):
+    def test_open_deal_then_short_payer_command_keeps_deal_context(self):
+        """QA-F9DEB...: a manager may choose the deal first and name no payer yet."""
+        def journey(person):
+            yield from open_deal_by_number(person, DEAL)
+            yield say('поменять плательщика')
+            person.sees('Сделка №990001', 'Текущий плательщик',
+                        expected='Открытая карточка supplies the missing deal')
+            person.sees_button('ООО «Альфа Сервис» · ИНН 7701000002')
+
+        stand = self.play(journey, setup=office)
+        self.assertEqual([], stand.crm.writes)
+
     def test_unknown_payer_name_shows_choices(self):
         def journey(person):
             yield say('Поменяй плательщика в сделке 990001 на Ромашка')

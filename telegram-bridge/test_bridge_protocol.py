@@ -331,6 +331,25 @@ class ProtocolTest(unittest.TestCase):
         self.assertEqual('896', preview.call_args.args[0]['deal_id'])
         generate.assert_not_called()
 
+    def test_reply_to_busy_proposal_notice_continues_saved_recipient_flow(self):
+        """QA-F9DE...: a reply to the fallback notice must not require reopening the deal."""
+        import tempfile
+        with tempfile.TemporaryDirectory() as d, \
+             mock.patch.multiple(bridge, DEAL_UI_STATE_FILE=d + '/state.json',
+                                  DEAL_UI_STATE_LOCK_FILE=d + '/state.lock', UI_CONTEXT=None), \
+             mock.patch.object(bridge, 'run_deal_proposal', return_value={
+                 'ok': True, 'rows': [], 'count': 0, 'total': 0, 'fingerprint': 'f'}
+             ) as preview, \
+             mock.patch.object(bridge, 'send_message'):
+            msg = {'text': 'Татьяна', 'reply_to_message': {'text':
+                '📄 Для сделки №990002 на стадии «Коммерческое предложение» нужно указать адресата КП. '
+                'Текущее действие и его кнопки сохранены.'}}
+            rewritten = bridge.apply_reply_context('owner', msg)
+            self.assertEqual('Татьяна', rewritten['text'])
+            self.assertTrue(bridge.handle_deal_ui('token', 'owner', rewritten['text'], _background=True))
+            self.assertEqual('990002', preview.call_args.args[0]['deal_id'])
+            self.assertEqual('Татьяна', preview.call_args.args[0]['recipient'])
+
     def test_auto_recipient_prompt_does_not_overwrite_busy_flow(self):
         import tempfile
         with tempfile.TemporaryDirectory() as d, \

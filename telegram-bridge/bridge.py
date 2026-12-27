@@ -13522,6 +13522,16 @@ def main():
             if is_owner and msg.get('reply_to_message') and msg.get('text'):
                 msg = apply_reply_context(chat_id, msg)
 
+            # A reply to a busy-stage proposal notice is rebound by
+            # ``apply_reply_context`` to ``proposal_recipient``.  Route that
+            # answer through the deterministic proposal state machine before
+            # the generic human/model dispatch (a bare name is not a human
+            # intent by itself).
+            if (is_owner and msg.get('text')
+                    and current_deal_ui_state(chat_id).get('pending') == 'proposal_recipient'
+                    and handle_deal_ui(token, chat_id, msg.get('text'), _background=True)):
+                continue
+
             if is_owner and handle_invoice_cancellation(token, chat_id, msg):
                 continue
 
