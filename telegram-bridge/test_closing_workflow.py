@@ -22,6 +22,8 @@ class ClosingTests(unittest.TestCase):
  def test_next_business_day_holiday(self):
   self.assertEqual(next_business_day(datetime(2026,11,3,12)).date(),date(2026,11,5))
   self.assertEqual(next_business_day(datetime(2026,10,16)).date(),date(2026,10,19))
+ def test_next_business_day_crosses_new_year_calendar(self):
+  self.assertEqual(next_business_day(datetime(2026,12,30,12)).date(),date(2027,1,11))
  def tx(self,amount='627623.00',**kw):return dict({'id':'a','date':'12.10.2026','document_number':'1','deal_id':'887','status':'assigned','counterparty_inn':'payer','account':'our','amount':amount,'direction':'income'},**kw)
  def test_no_rounding_off_17_kopecks_and_duplicates(self):
   job=dict(deal_id='887',mode='live',edo_confirmation=True,payer_inn='payer',seller_accounts=['our'],total_cents=62762317);deal=dict(state={'id':'137'},price={'value':627623.17})

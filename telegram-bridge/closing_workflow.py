@@ -7,6 +7,17 @@ import durable_json
 
 SHIP='138'; PAYMENT='137'; COMPLETE='139'
 HOLIDAYS_2026={date(2026,1,d) for d in range(1,12)}|{date(2026,2,23),date(2026,3,9),date(2026,5,1),date(2026,5,11),date(2026,6,12),date(2026,11,4),date(2026,12,31)}
+# The reminder calendar must cover a year boundary.  Keep the approved
+# transfers explicit: silently falling back to weekdays can notify a person
+# during a Russian public holiday, while refusing after 31 December makes a
+# successful delivery look failed and invites a replay.
+HOLIDAYS_2027={
+    *{date(2027,1,d) for d in range(1,11)},
+    date(2027,2,23), date(2027,3,8),
+    date(2027,5,1), date(2027,5,3), date(2027,5,9), date(2027,5,10),
+    date(2027,6,12), date(2027,6,14), date(2027,11,4),
+}
+PRODUCTION_HOLIDAYS={2026:HOLIDAYS_2026,2027:HOLIDAYS_2027}
 
 def cents(value):
     if isinstance(value,dict):value=value.get('value')
@@ -17,8 +28,9 @@ def cents(value):
 def next_business_day(now):
     day=now.date()+timedelta(days=1)
     while True:
-        if day.year!=2026:raise ValueError('Для напоминания нужен утверждённый производственный календарь '+str(day.year))
-        if day.weekday()<5 and day not in HOLIDAYS_2026:return datetime.combine(day,datetime.min.time()).replace(hour=10,tzinfo=now.tzinfo)
+        holidays=PRODUCTION_HOLIDAYS.get(day.year)
+        if holidays is None:raise ValueError('Для напоминания нужен утверждённый производственный календарь '+str(day.year))
+        if day.weekday()<5 and day not in holidays:return datetime.combine(day,datetime.min.time()).replace(hour=10,tzinfo=now.tzinfo)
         day+=timedelta(days=1)
 
 def final_clause(text):
